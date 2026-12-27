@@ -317,8 +317,9 @@ $$;
 -- ------------------------------------------------------------
 -- Vue d'ensemble : KPIs + séries hebdomadaires en un seul
 -- aller-retour.
--- Définition retenue d'un utilisateur « actif » : a créé au
--- moins un plein (fillups.created_at) dans la fenêtre. C'est
+-- Définition retenue d'un utilisateur « actif » : au moins une
+-- saisie (fillups.created_at) dans la fenêtre, sur un de ses
+-- véhicules ou encodée par lui sur un véhicule partagé. C'est
 -- la mesure d'usage réel ; last_sign_in_at sous-estime (une
 -- session PWA persistée ne le rafraîchit pas) et un login
 -- sans saisie n'est pas de l'usage. signed_in_30d reste
@@ -337,15 +338,19 @@ begin
     'fillups_total',  (select count(*) from public.fillups where not is_draft),
     'drafts_total',   (select count(*) from public.fillups where is_draft),
     'active_7d', (
-      select count(distinct v.user_id)
-      from public.fillups f
-      join public.vehicles v on v.id = f.vehicle_id
-      where f.created_at >= now() - interval '7 days'),
+      select count(*) from auth.users u
+      where exists (
+        select 1 from public.fillups f
+        join public.vehicles v on v.id = f.vehicle_id
+        where f.created_at >= now() - interval '7 days'
+          and (v.user_id = u.id or f.created_by = u.id))),
     'active_30d', (
-      select count(distinct v.user_id)
-      from public.fillups f
-      join public.vehicles v on v.id = f.vehicle_id
-      where f.created_at >= now() - interval '30 days'),
+      select count(*) from auth.users u
+      where exists (
+        select 1 from public.fillups f
+        join public.vehicles v on v.id = f.vehicle_id
+        where f.created_at >= now() - interval '30 days'
+          and (v.user_id = u.id or f.created_by = u.id))),
     'signed_in_30d', (
       select count(*) from auth.users
       where last_sign_in_at >= now() - interval '30 days'),
@@ -390,6 +395,9 @@ $$;
 -- que les comptes sans véhicule apparaissent, pagination via
 -- count(*) over(), tri en liste blanche (jamais de SQL
 -- dynamique).
+-- Véhicules : les siens et ceux partagés avec lui. Saisies :
+-- celles de ses véhicules et celles qu'il a encodées ailleurs
+-- (un invité ne compte pas les saisies du propriétaire).
 -- ------------------------------------------------------------
 create or replace function public.admin_users(
   p_search text default null,
@@ -419,17 +427,23 @@ begin
   return query
   select u.id, u.email::text, u.created_at, u.last_sign_in_at, u.banned_until,
          exists (select 1 from public.admins a where a.user_id = u.id),
-         coalesce(s.vehicle_count, 0), coalesce(s.fillup_count, 0), s.last_fillup_at,
+         vs.vehicle_count, s.fillup_count, s.last_fillup_at,
          count(*) over () as total_count
   from auth.users u
-  left join lateral (
-    select count(distinct v.id) as vehicle_count,
-           count(f.id)          as fillup_count,
-           max(f.created_at)    as last_fillup_at
+  cross join lateral (
+    select count(*) as vehicle_count
     from public.vehicles v
-    left join public.fillups f on f.vehicle_id = v.id
     where v.user_id = u.id
-  ) s on true
+       or exists (select 1 from public.vehicle_shares sh
+                  where sh.vehicle_id = v.id and sh.guest_id = u.id)
+  ) vs
+  cross join lateral (
+    select count(*)          as fillup_count,
+           max(f.created_at) as last_fillup_at
+    from public.fillups f
+    join public.vehicles v on v.id = f.vehicle_id
+    where v.user_id = u.id or f.created_by = u.id
+  ) s
   where (p_search is null or p_search = '' or u.email ilike '%' || p_search || '%')
     and (p_status = 'all'
          or (p_status = 'active'  and s.last_fillup_at >= now() - interval '30 days')
@@ -440,8 +454,8 @@ begin
     case when p_sort = 'activity' and p_dir = 'asc'  then s.last_fillup_at end asc nulls first,
     case when p_sort = 'created'  and p_dir = 'desc' then u.created_at end desc,
     case when p_sort = 'created'  and p_dir = 'asc'  then u.created_at end asc,
-    case when p_sort = 'fillups'  and p_dir = 'desc' then coalesce(s.fillup_count, 0) end desc,
-    case when p_sort = 'fillups'  and p_dir = 'asc'  then coalesce(s.fillup_count, 0) end asc,
+    case when p_sort = 'fillups'  and p_dir = 'desc' then s.fillup_count end desc,
+    case when p_sort = 'fillups'  and p_dir = 'asc'  then s.fillup_count end asc,
     case when p_sort = 'email'    and p_dir = 'desc' then u.email end desc,
     case when p_sort = 'email'    and p_dir = 'asc'  then u.email end asc,
     u.created_at desc
@@ -454,6 +468,8 @@ $$;
 -- Détail d'un utilisateur (pour la fiche en bottom sheet).
 -- storage.objects.metadata est du jsonb, size y est du texte :
 -- le cast ::bigint est obligatoire.
+-- Un véhicule partagé (shared) ne porte que les saisies encodées
+-- par l'utilisateur, pas tout l'historique du propriétaire.
 -- ------------------------------------------------------------
 create or replace function public.admin_user_detail(p_user_id uuid)
 returns jsonb
@@ -472,11 +488,21 @@ begin
     'vehicles', coalesce((
       select jsonb_agg(jsonb_build_object(
         'id', v.id, 'name', v.name, 'plate', v.plate, 'fuel', v.fuel,
-        'fillup_count',   (select count(*) from public.fillups f where f.vehicle_id = v.id),
-        'last_fillup_at', (select max(f.filled_at) from public.fillups f where f.vehicle_id = v.id),
-        'total_spent',    (select coalesce(sum(f.total_price), 0) from public.fillups f where f.vehicle_id = v.id)
-      ) order by v.created_at)
-      from public.vehicles v where v.user_id = p_user_id), '[]'::jsonb),
+        'shared', v.user_id <> p_user_id, 'owner_email', o.email,
+        'fillup_count', t.n, 'last_fillup_at', t.last_at, 'total_spent', t.spent
+      ) order by v.user_id <> p_user_id, v.created_at)
+      from public.vehicles v
+      join auth.users o on o.id = v.user_id
+      cross join lateral (
+        select count(*) as n, max(f.filled_at) as last_at,
+               coalesce(sum(f.total_price), 0) as spent
+        from public.fillups f
+        where f.vehicle_id = v.id
+          and (v.user_id = p_user_id or f.created_by = p_user_id)
+      ) t
+      where v.user_id = p_user_id
+         or exists (select 1 from public.vehicle_shares sh
+                    where sh.vehicle_id = v.id and sh.guest_id = p_user_id)), '[]'::jsonb),
     'recent_fillups', coalesce((
       select jsonb_agg(t.x)
       from (
@@ -487,7 +513,7 @@ begin
           'vehicle_name', v.name) as x
         from public.fillups f
         join public.vehicles v on v.id = f.vehicle_id
-        where v.user_id = p_user_id
+        where v.user_id = p_user_id or f.created_by = p_user_id
         order by f.filled_at desc
         limit 10) t), '[]'::jsonb),
     'photo_count', (

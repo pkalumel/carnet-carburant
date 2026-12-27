@@ -49,6 +49,9 @@ export interface AdminUserDetail {
     name: string
     plate: string | null
     fuel: string | null
+    /** véhicule d'un autre compte : les compteurs ne portent que sur ses propres saisies */
+    shared: boolean
+    owner_email: string
     fillup_count: number
     last_fillup_at: string | null
     total_spent: number

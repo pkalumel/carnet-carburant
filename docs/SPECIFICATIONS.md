@@ -189,7 +189,9 @@ Réservée aux comptes de la table `admins` (invisible via l'API ; contrôle
 « Ouvrir la console d'administration » : vue d'ensemble (comptes, véhicules,
 saisies, photos), liste et détail des utilisateurs (véhicules, derniers
 pleins, actions dont la suppression de compte en cascade), santé du service,
-journal d'usage des API externes sur 7 jours (`api_log`).
+journal d'usage des API externes sur 7 jours (`api_log`). Un invité y figure
+avec les véhicules partagés avec lui et les saisies qu'il a encodées ; il est
+« actif » s'il a encodé une saisie dans les 30 derniers jours.
 
 ---
 

@@ -285,10 +285,12 @@ function UserSheet({ userId, showToast, onClose, onChanged }: {
                       {v.name}
                       {v.plate && ` · ${v.plate}`}
                       {v.fuel && <span className="badge badge-partial">{v.fuel}</span>}
+                      {v.shared && <span className="badge badge-accent">Partagé</span>}
                     </div>
                     <div className="sub">
                       {nf0.format(v.fillup_count)} {v.fillup_count > 1 ? 'pleins' : 'plein'} ·{' '}
                       {fmtEur(v.total_spent)} · dernier {ago(v.last_fillup_at)}
+                      {v.shared && ` · partagé par ${v.owner_email}`}
                     </div>
                   </div>
                 </div>
@@ -347,7 +349,10 @@ function UserSheet({ userId, showToast, onClose, onChanged }: {
                 <div className="danger-zone">
                   <p>
                     La suppression efface définitivement le compte, ses véhicules, ses pleins et
-                    ses photos. Recopie l’adresse e-mail pour confirmer.
+                    ses photos.{' '}
+                    {detail.vehicles.some((v) => v.shared) &&
+                      'Les véhicules partagés avec ce compte et leurs pleins restent en place. '}
+                    Recopie l’adresse e-mail pour confirmer.
                   </p>
                   <input
                     type="text"
