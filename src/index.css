@@ -389,6 +389,7 @@ main.content {
   grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
   gap: 16px;
 }
+.meter-row + .meter-row { margin-top: 16px; }
 .meter-lead-row { margin-bottom: 24px; }
 /* Données encore insuffisantes : encourager plutôt qu'afficher des tirets */
 .meter-encourage {

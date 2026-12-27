@@ -4,6 +4,7 @@ import { summarize } from '../lib/stats'
 import {
   fmtDateTime, fmtEur, fmtKwh, fmtLiters, fmtPricePerKwh, fmtPricePerL,
 } from '../lib/format'
+import { energiesFor } from '../lib/types'
 import type { Fillup, Vehicle } from '../lib/types'
 import AnimatedNumber from './AnimatedNumber'
 import QuickCapture from './QuickCapture'
@@ -53,24 +54,27 @@ export default function Home({
   const drafts = useMemo(() => fillups.filter((f) => f.is_draft && !f.pending), [fillups])
 
   // Dépense du mois en cours + delta vs mois précédent (dates locales)
-  const { monthCost, monthCount, monthName, prevCost, prevName } = useMemo(() => {
+  const { monthCost, monthFuel, monthElec, monthName, prevCost, prevName } = useMemo(() => {
     const now = new Date()
     const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1)
     let cost = 0
-    let count = 0
+    let fuel = 0
+    let elec = 0
     let pCost = 0
     for (const f of real) {
       const d = new Date(f.filled_at)
       if (d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth()) {
         cost += f.total_price ?? 0
-        count += 1
+        if (f.energy === 'electric') elec += 1
+        else fuel += 1
       } else if (d.getFullYear() === prev.getFullYear() && d.getMonth() === prev.getMonth()) {
         pCost += f.total_price ?? 0
       }
     }
     return {
       monthCost: cost,
-      monthCount: count,
+      monthFuel: fuel,
+      monthElec: elec,
       monthName: now.toLocaleDateString('fr-FR', { month: 'long' }),
       prevCost: pCost,
       prevName: prev.toLocaleDateString('fr-FR', { month: 'long' }),
@@ -78,6 +82,14 @@ export default function Home({
   }, [real])
 
   const deltaPct = prevCost > 0 ? ((monthCost - prevCost) / prevCost) * 100 : null
+
+  // Un compteur par énergie que les véhicules affichés peuvent recevoir :
+  // pas de « 0 recharge » pour une essence, ni de « 0 plein » pour une électrique.
+  const energies = vehicles
+    .filter((v) => vehicleFilter === 'all' || v.id === vehicleFilter)
+    .flatMap((v) => energiesFor(v.fuel))
+  const showFuel = monthFuel > 0 || energies.includes('fuel')
+  const showElec = monthElec > 0 || energies.includes('electric')
 
   const summary = useMemo(() => summarize(fillups), [fillups])
 
@@ -126,7 +138,14 @@ export default function Home({
           </div>
         </div>
         <div className="meter-row">
-          <Meter value={String(monthCount)} label={monthCount > 1 ? 'Pleins ce mois' : 'Plein ce mois'} />
+          {showFuel && (
+            <Meter value={String(monthFuel)} label={monthFuel > 1 ? 'Pleins ce mois' : 'Plein ce mois'} />
+          )}
+          {showElec && (
+            <Meter value={String(monthElec)} label={monthElec > 1 ? 'Recharges ce mois' : 'Recharge ce mois'} />
+          )}
+        </div>
+        <div className="meter-row">
           {summary.avgConso != null && (
             <Meter value={num(summary.avgConso, 1)} unit="L/100" label="Conso moyenne" />
           )}
