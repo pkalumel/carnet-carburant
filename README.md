@@ -20,18 +20,40 @@ historique et statistiques (consommation L/100 km, coût mensuel, prix du litre)
 
 1. Ouvre le [dashboard Supabase](https://supabase.com/dashboard) du projet.
 2. **SQL Editor → New query** : colle le contenu de `supabase/schema.sql` et exécute-le.
-   Cela crée les tables, les règles de sécurité et le bucket de photos.
+   Cela crée les tables, les règles de sécurité, le partage de véhicules, la console
+   d'administration et le bucket de photos.
+
+Ce fichier ne sert qu'à une installation neuve. Une base existante se met à jour avec
+les fichiers de `supabase/migrations/` qui lui manquent, dans l'ordre des dates.
+
+L'envoi des invitations et la gestion des comptes passent par deux fonctions à déployer
+avec la CLI Supabase. Remplace d'abord `APP_URL` dans `invite-guest/index.ts` par l'URL
+de ton application :
+
+```bash
+supabase functions deploy invite-guest --project-ref <ref-du-projet>
+supabase functions deploy admin-account --project-ref <ref-du-projet>
+```
 
 ### 2. Comptes de la famille
 
-L'application donne accès à toutes les données à **tout utilisateur connecté**.
-Il faut donc contrôler qui peut créer un compte :
+Chacun ne voit que ses propres véhicules et ceux qu'on a partagés avec lui :
 
-1. Chaque membre de la famille crée son compte depuis l'écran de connexion de l'app
-   (« Première fois ? Créer un compte »).
-2. Ensuite, **ferme les inscriptions** : Dashboard → **Authentication → Sign In / Up
+| | Propriétaire | Invité |
+|---|---|---|
+| Véhicule | voir, modifier, supprimer, partager | voir |
+| Pleins et recharges | tout voir, ajouter, modifier, supprimer | tout voir, ajouter ; modifier et supprimer les siens |
+
+1. Crée ton compte depuis l'écran de connexion de l'app
+   (« Première fois ? Créer un compte »), puis ajoute tes véhicules.
+2. Nomme-toi administrateur : exécute dans le **SQL Editor** la requête donnée à la fin
+   de `supabase/schema.sql`, avec ton adresse.
+3. Chaque autre propriétaire de véhicule crée son compte de la même façon.
+4. Ensuite, **ferme les inscriptions** : Dashboard → **Authentication → Sign In / Up
    → désactiver "Allow new users to sign up"**.
-3. Optionnel : pour éviter l'étape du mail de confirmation, désactive
+5. Partage tes véhicules depuis l'app, avec l'adresse e-mail de chaque invité. Une
+   personne sans compte reçoit un e-mail d'invitation pour choisir son mot de passe.
+6. Optionnel : pour éviter l'étape du mail de confirmation, désactive
    **Authentication → Sign In / Up → Confirm email** avant de créer les comptes.
 
 ### 3. Développement local
@@ -65,7 +87,9 @@ Ouvre l'URL de production dans le navigateur du téléphone :
 ## Structure
 
 ```
-supabase/schema.sql     # schéma de la base (à exécuter dans Supabase)
+supabase/schema.sql     # schéma complet, pour une installation neuve
+supabase/migrations/    # mises à jour d'une base existante
+supabase/functions/     # invitations et gestion des comptes
 src/lib/db.ts           # accès aux données + bascule hors ligne
 src/lib/outbox.ts       # file d'attente des pleins saisis hors ligne
 src/lib/stats.ts        # calculs de consommation et de coûts
