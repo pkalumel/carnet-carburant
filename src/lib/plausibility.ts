@@ -56,7 +56,20 @@ export function checkFillup(input: PlausibilityInput): PlausibilityWarning[] {
     energy, odometerKm, volume, unitPrice, batteryKwh, biEnergy, filledAt, excludeId, fillups, lastOdo, vehicleId,
   } = input
 
-  if (odometerKm != null && lastOdo != null && Math.round(odometerKm) <= lastOdo) {
+  // Compteur identique : normal quand on enchaîne recharge et plein au même
+  // arrêt (énergies différentes), suspect si la même énergie y est déjà saisie.
+  const odo = odometerKm != null ? Math.round(odometerKm) : null
+  const energiesAtOdo = fillups
+    .filter(
+      (f) =>
+        f.vehicle_id === vehicleId &&
+        f.id !== excludeId &&
+        !f.is_draft &&
+        f.odometer_km === odo,
+    )
+    .map((f) => f.energy)
+  const sameStop = energiesAtOdo.length > 0 && !energiesAtOdo.includes(energy)
+  if (odo != null && lastOdo != null && (odo < lastOdo || (odo === lastOdo && !sameStop))) {
     warnings.push({
       id: 'odo-baisse',
       field: 'odo',
@@ -89,12 +102,14 @@ export function checkFillup(input: PlausibilityInput): PlausibilityWarning[] {
     })
   }
 
-  // Doublon probable : une saisie du même véhicule à moins de 10 minutes
+  // Doublon probable : même véhicule ET même énergie à moins de 10 minutes
+  // (un plein juste après une recharge n'est pas un doublon)
   const t = new Date(filledAt).getTime()
   if (Number.isFinite(t)) {
     const dup = fillups.find(
       (f) =>
         f.vehicle_id === vehicleId &&
+        f.energy === energy &&
         f.id !== excludeId &&
         Math.abs(new Date(f.filled_at).getTime() - t) < DUPLICATE_WINDOW_MS,
     )

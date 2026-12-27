@@ -367,10 +367,11 @@ indispensable manquante). Une saisie incomplète n'est jamais silencieusement
 considérée comme complète.
 
 **Garde-fous de saisie** (`src/lib/plausibility.ts` — avertissent sans
-bloquer, sauf mention) : compteur ≤ dernier relevé ; prix unitaire hors
+bloquer, sauf mention) : compteur ≤ dernier relevé (compteur identique admis
+entre une recharge et un plein : même arrêt) ; prix unitaire hors
 bornes (0,8–3 €/L, 0,05–1,2 €/kWh) ; kWh > capacité × **1,35** (marge des
 pertes de recharge — une borne facture l'énergie délivrée) ; doublon du même
-véhicule à < 10 min ; conso à ±40 % de la moyenne (désactivé pour les
+véhicule et de la même énergie à < 10 min ; conso à ±40 % de la moyenne (désactivé pour les
 bi-énergie, leurs km étant partagés entre énergies) ; % après ≤ % avant
 (**bloquant**).
 
