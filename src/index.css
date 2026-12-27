@@ -1344,8 +1344,8 @@ html, body { overscroll-behavior-y: none; }
   font-family: var(--mono);
   font-weight: 700;
 }
-/* Valeur pré-remplie « suggérée » : grise tant qu'elle n'est pas éditée */
-input.suggested { color: var(--ink-64); }
+/* Repère du compteur, proposé sous le champ : jamais enregistré sans un toucher */
+.chip-odo { max-width: 100%; margin: -8px 0 16px; }
 
 /* Avertissement de plausibilité — informe, ne bloque pas, se corrige ou s'écarte */
 .field-warn {

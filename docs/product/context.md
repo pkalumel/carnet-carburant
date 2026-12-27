@@ -98,7 +98,8 @@ Principes observés dans le code et les décisions récentes :
   chaque saisie ; seuls le propriétaire du véhicule ou l'auteur modifient.
 - Values that may be inferred or estimated: kWh et coût des recharges domicile
   (marqués `liters_estimated`, badge « Estimé », exclus de la courbe de prix) ;
-  prix unitaire toujours calculé ; compteur suggéré (dernier relevé + habitude).
+  prix unitaire toujours calculé. Le compteur n'est jamais estimé d'office :
+  l'estimation (dernier relevé + trajet habituel) n'est reprise que sur un toucher.
 - Required correction and recovery paths: édition complète depuis l'historique,
   suppression avec « Annuler » (6 s), brouillons complétables par n'importe
   quel membre, avertissements avec « Corriger » / « C'est normal ».

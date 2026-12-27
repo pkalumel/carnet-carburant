@@ -61,7 +61,10 @@ Chacun ne voit que ses propres véhicules et ceux qu'on a partagés avec lui :
 ```bash
 npm install
 npm run dev        # http://localhost:5173
+npm test           # calculs, compteur, garde-fous
 ```
+
+`npm run build` lance aussi ces tests : un calcul cassé bloque la mise en ligne.
 
 Les clés sont dans `.env` (voir `.env.example`).
 
@@ -93,5 +96,6 @@ supabase/functions/     # invitations et gestion des comptes
 src/lib/db.ts           # accès aux données + bascule hors ligne
 src/lib/outbox.ts       # file d'attente des pleins saisis hors ligne
 src/lib/stats.ts        # calculs de consommation et de coûts
+src/lib/odometer.ts     # repères du compteur pendant la saisie
 src/components/         # écrans : connexion, saisie, historique, stats
 ```

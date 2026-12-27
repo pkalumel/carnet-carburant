@@ -107,6 +107,35 @@ export interface Summary {
   trackedKm: number
 }
 
+/** Prix unitaire moyen ; une saisie sans prix ne compte ni son coût ni son volume */
+function averageUnitPrice(fillups: Fillup[], energy: Energy): number | null {
+  const priced = fillups.filter(
+    (f) => !f.is_draft && f.energy === energy && f.total_price != null && f.liters != null,
+  )
+  const units = priced.reduce((s, f) => s + (f.liters ?? 0), 0)
+  return units > 0 ? priced.reduce((s, f) => s + (f.total_price ?? 0), 0) / units : null
+}
+
+/**
+ * Coût d'UN véhicule sur ses kilomètres mesurés, les unités consommées étant
+ * valorisées à son prix moyen. Sur un hybride rechargeable, carburant et
+ * électricité couvrent les mêmes kilomètres : leurs coûts au km s'additionnent.
+ */
+function vehicleCost(fillups: Fillup[]): { km: number; cost: number | null } {
+  let km = 0
+  let perKm: number | null = null
+  for (const energy of ['fuel', 'electric'] as const) {
+    const periods = consumptionSeries(fillups, energy)
+    const energyKm = periods.reduce((s, p) => s + p.km, 0)
+    if (energyKm === 0) continue
+    km = Math.max(km, energyKm)
+    const price = averageUnitPrice(fillups, energy)
+    if (price != null)
+      perKm = (perKm ?? 0) + (periods.reduce((s, p) => s + p.liters, 0) * price) / energyKm
+  }
+  return { km, cost: perKm != null ? perKm * km : null }
+}
+
 export function summarize(fillups: Fillup[]): Summary {
   const real = fillups.filter((f) => !f.is_draft)
   const totalSpent = real.reduce((s, f) => s + (f.total_price ?? 0), 0)
@@ -119,33 +148,30 @@ export function summarize(fillups: Fillup[]): Summary {
     else byVehicle.set(f.vehicle_id, [f])
   }
 
+  const perVehicle = [...byVehicle.values()].map(vehicleCost)
+
   const forEnergy = (energy: Energy) => {
-    const entries = real.filter((f) => f.energy === energy)
-    const spent = entries.reduce((s, f) => s + (f.total_price ?? 0), 0)
-    const units = entries.reduce((s, f) => s + (f.liters ?? 0), 0)
+    const units = real
+      .filter((f) => f.energy === energy)
+      .reduce((s, f) => s + (f.liters ?? 0), 0)
     const conso = [...byVehicle.values()].flatMap((g) => consumptionSeries(g, energy))
     const km = conso.reduce((s, p) => s + p.km, 0)
     const trackedUnits = conso.reduce((s, p) => s + p.liters, 0)
-    const unitPrice = units > 0 ? spent / units : null
     return {
       units,
-      unitPrice,
+      unitPrice: averageUnitPrice(real, energy),
       per100: km > 0 ? (trackedUnits / km) * 100 : null,
-      km,
-      // coût des unités consommées sur les périodes mesurées, approximé au prix moyen
-      costPerKm: km > 0 && unitPrice != null ? (trackedUnits * unitPrice) / km : null,
     }
   }
 
   const fuel = forEnergy('fuel')
   const elec = forEnergy('electric')
 
-  // Pour un hybride rechargeable, périodes carburant et électriques couvrent
-  // les mêmes kilomètres : les coûts au km s'additionnent.
+  // Plusieurs véhicules : coûts et kilomètres réunis, jamais des €/km additionnés
+  const priced = perVehicle.filter((v) => v.cost != null)
+  const pricedKm = priced.reduce((s, v) => s + v.km, 0)
   const costPerKm =
-    fuel.costPerKm != null || elec.costPerKm != null
-      ? (fuel.costPerKm ?? 0) + (elec.costPerKm ?? 0)
-      : null
+    pricedKm > 0 ? priced.reduce((s, v) => s + (v.cost ?? 0), 0) / pricedKm : null
 
   return {
     count: real.length,
@@ -157,7 +183,7 @@ export function summarize(fillups: Fillup[]): Summary {
     avgConso: fuel.per100,
     avgConsoElec: elec.per100,
     costPerKm,
-    trackedKm: Math.max(fuel.km, elec.km),
+    trackedKm: perVehicle.reduce((s, v) => s + v.km, 0),
   }
 }
 

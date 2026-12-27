@@ -7,8 +7,8 @@
 >
 > Production : <https://carnet-carburant.vercel.app> · Code : `github.com/pkalumel/carnet-carburant`
 >
-> Dernière mise à jour : 30 août 2026 (formulaire adaptatif 3 champs,
-> recharges domicile estimées, capacité batterie).
+> Dernière mise à jour : 27 décembre 2026 (compteur jamais prérempli, coût au km
+> de plusieurs véhicules).
 
 ---
 
@@ -101,7 +101,7 @@ graph LR
 |---|---|
 | **Acteur** | Propriétaire ou invité du véhicule |
 | **Préconditions** | Connecté ; au moins un véhicule |
-| **Scénario nominal** | 1. Bouton « + » central (depuis n'importe quel onglet) → la saisie s'ouvre en **écran plein cadre** (en-tête fixe ✕ + titre ; le clavier n'apparaît qu'au premier tap sur un champ) · 2. Véhicule et énergie présélectionnés · 3. Saisir **litres** et **prix total** — le prix au litre s'affiche en ligne calculée, jamais saisi · 4. **Kilométrage** pré-rempli en « suggéré » (dernier relevé + habitude) · 5. « Plein complet » présélectionné (mémorisé par énergie) · 6. Photo/notes/date/lieu dans les sections repliées ou automatiques · 7. Enregistrer (bouton collant en bas) |
+| **Scénario nominal** | 1. Bouton « + » central (depuis n'importe quel onglet) → la saisie s'ouvre en **écran plein cadre** (en-tête fixe ✕ + titre ; le clavier n'apparaît qu'au premier tap sur un champ) · 2. Véhicule et énergie présélectionnés · 3. Saisir **litres** et **prix total** — le prix au litre s'affiche en ligne calculée, jamais saisi · 4. **Kilométrage** : champ vide, dernier relevé rappelé dessous ; un toucher reprend le compteur du même arrêt (l'autre énergie saisie moins de 2 h avant) ou une estimation « à corriger » (dernier relevé + trajet habituel) · 5. « Plein complet » présélectionné (mémorisé par énergie) · 6. Photo/notes/date/lieu dans les sections repliées ou automatiques · 7. Enregistrer (bouton collant en bas) |
 | **Alternatives** | 3a. Donnée requise manquante → bouton secondaire **« Enregistrer et compléter plus tard »** (brouillon « À compléter ») · 7a. Hors ligne → file d'attente locale (UC10) |
 | **Postconditions** | Saisie visible par le propriétaire et les invités du véhicule, comptée dans les stats |
 
@@ -143,8 +143,9 @@ ne supprime que **ses** saisies.
 ### UC6 — Consulter les statistiques
 - **Par véhicule** : conso pondérée et par période (L/100 et/ou kWh/100), coût
   au km (énergies additionnées pour un hybride), total dépensé, prix unitaire
-  moyen, courbes de conso et de prix, dépense mensuelle.
-- **Tous véhicules** : dépense mensuelle ventilée par véhicule.
+  moyen (saisies dont le prix est connu), courbes de conso et de prix, dépense mensuelle.
+- **Tous véhicules** : dépense mensuelle ventilée par véhicule ; coût au km =
+  coûts réunis divisés par kilomètres réunis.
 - **Règles métier centrales** : la consommation se calcule **entre deux
   pleins/charges complets munis d'un kilométrage**, par énergie ; les volumes
   partiels intermédiaires sont additionnés dans la période. Les brouillons

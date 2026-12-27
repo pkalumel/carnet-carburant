@@ -12,6 +12,8 @@ Record observations before turning them into features. Keep evidence, interpreta
 
 | S5 | 2026-08-30 | Patrick, usage réel (capture d'écran) | Chaque lancement de la PWA | L'écran d'onboarding « Bienvenue ! Commence par ajouter le premier véhicule » clignote au démarrage avant l'accueil : l'app affichait l'état « aucun véhicule » pendant le chargement des données | Confiance au lancement | Chaque ouverture | Confusion (« c'est quoi cet écran ? ») | Haute (capture) | Drapeau `loaded` : rien n'est rendu avant le premier chargement |
 
+| S6 | 2026-12-27 | Analyse complète de l'application (demandée par Patrick), scénarios rejoués sur une copie | Toute saisie avec compteur ; vue « Tous » de l'accueil | Le compteur « suggéré » est enregistré comme un relevé si personne n'y touche (11 800 km jamais lus dans le test) ; avec « Tous », les coûts au km de deux véhicules s'additionnent (15,9 c€/km affichés au lieu de 8,0) | Connaître la consommation et les coûts réels | Chaque saisie ; chaque ouverture de l'accueil avec deux véhicules | Statistiques fausses sans avertissement | Haute (reproduit) ; la part des relevés passés inventés est inconnue | Décision `2026-12-27-compteur-jamais-prerempli` |
+
 ## Review notes
 
 ### 2026-08-30

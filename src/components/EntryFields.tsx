@@ -4,6 +4,7 @@ import {
   pctError, requiredMissing, type EntryMode, type EntryValues,
 } from '../lib/entryModel'
 import { fmtEur, fmtKm, fmtKwh, fmtPricePerKwh, fmtPricePerL, parseDecimal } from '../lib/format'
+import { odometerHints } from '../lib/odometer'
 import { checkFillup } from '../lib/plausibility'
 import { editField, emptyTriangle, triangleValues, type Triangle } from '../lib/triangle'
 import { energiesFor, type Energy, type Fillup, type Vehicle } from '../lib/types'
@@ -67,7 +68,6 @@ export function useEntryState({ vehicle, energy, fillups, initial = null, dateSt
   const [before, setBefore] = useState(initial?.battery_before_pct?.toString() ?? '')
   const [after, setAfter] = useState(initial?.battery_after_pct?.toString() ?? '')
   const [odo, setOdo] = useState(initial?.odometer_km?.toString() ?? '')
-  const [odoTouched, setOdoTouched] = useState(editing)
   /** avertissements écartés d'un « C'est normal » — ne reviennent pas pour cette saisie */
   const [dismissed, setDismissed] = useState<Set<string>>(new Set())
   const [errors, setErrors] = useState<FieldErrors>({})
@@ -79,12 +79,13 @@ export function useEntryState({ vehicle, energy, fillups, initial = null, dateSt
   const afterInput = useRef<HTMLInputElement>(null)
 
   // Changement de véhicule : la méthode de recharge mémorisée du nouveau
-  // véhicule reprend la main (création uniquement)
+  // véhicule reprend la main et le compteur se vide (création uniquement)
   const prevVehicle = useRef(vehicleId)
   useEffect(() => {
     if (editing || prevVehicle.current === vehicleId) return
     prevVehicle.current = vehicleId
     setChargeMode(defaultChargeMode(vehicle))
+    setOdo('')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vehicleId, editing])
 
@@ -108,38 +109,11 @@ export function useEntryState({ vehicle, energy, fillups, initial = null, dateSt
     if (stored) setAfter((a) => (a === '' ? stored : a))
   }, [editing, mode, vehicleId])
 
-  // Dernier kilométrage AVANT la date saisie (la saisie éditée exclue) +
-  // delta médian : le compteur est pré-rempli en « suggéré » à la création
-  const { lastOdo, suggestedOdo } = useMemo(() => {
-    const editedTime = new Date(dateStr).getTime()
-    const odos = fillups
-      .filter(
-        (f) =>
-          f.vehicle_id === vehicleId &&
-          !f.is_draft &&
-          f.odometer_km != null &&
-          f.id !== initial?.id &&
-          (!Number.isFinite(editedTime) || new Date(f.filled_at).getTime() < editedTime),
-      )
-      .sort((a, b) => (a.filled_at < b.filled_at ? -1 : 1))
-      .map((f) => f.odometer_km as number)
-    const last = odos.length > 0 ? Math.max(...odos) : null
-    const deltas: number[] = []
-    for (let i = 1; i < odos.length; i++) {
-      const d = odos[i] - odos[i - 1]
-      if (d > 0) deltas.push(d)
-    }
-    const recent = deltas.slice(-6).sort((a, b) => a - b)
-    const median = recent.length > 0 ? recent[Math.floor(recent.length / 2)] : null
-    return { lastOdo: last, suggestedOdo: last != null && median != null ? last + median : null }
-  }, [fillups, vehicleId, initial?.id, dateStr])
-
-  // Compteur suggéré à l'arrivée sur un véhicule (création uniquement)
-  useEffect(() => {
-    if (editing) return
-    setOdo(suggestedOdo != null ? String(suggestedOdo) : '')
-    setOdoTouched(false)
-  }, [vehicleId, suggestedOdo, editing])
+  // Repères du compteur AVANT la date saisie (la saisie éditée exclue)
+  const { lastOdo, sameStopOdo, usualOdo } = useMemo(
+    () => odometerHints(fillups, { vehicleId, energy, at: dateStr, excludeId: initial?.id }),
+    [fillups, vehicleId, energy, dateStr, initial?.id],
+  )
 
   const vals = triangleValues(triangle)
   const beforePct = parseDecimal(before)
@@ -248,8 +222,7 @@ export function useEntryState({ vehicle, energy, fillups, initial = null, dateSt
     setTriangle(emptyTriangle())
     setBefore('')
     setAfter('')
-    setOdo(suggestedOdo != null ? String(suggestedOdo) : '')
-    setOdoTouched(false)
+    setOdo('')
     setDismissed(new Set())
     setErrors({})
   }
@@ -273,11 +246,10 @@ export function useEntryState({ vehicle, energy, fillups, initial = null, dateSt
     homePrice,
     odo,
     setOdo,
-    odoTouched,
-    setOdoTouched,
     odoNum,
     lastOdo,
-    suggestedOdo,
+    sameStopOdo,
+    usualOdo,
     warnings,
     dismiss: (id: string) => setDismissed((d) => new Set(d).add(id)),
     errors,
@@ -454,22 +426,37 @@ export function EntryFields({ state }: { state: EntryState }) {
             type="text"
             inputMode="numeric"
             enterKeyHint="done"
-            className={s.odoTouched || s.odo === '' ? '' : 'suggested'}
             value={s.odo}
             onFocus={(e) => e.target.select()}
-            onChange={(e) => {
-              s.setOdo(e.target.value)
-              s.setOdoTouched(true)
-            }}
+            onChange={(e) => s.setOdo(e.target.value)}
           />
           <span className="affix">km</span>
         </div>
-        {!s.odoTouched && s.suggestedOdo != null && s.odo !== '' ? (
-          <span className="field-hint">Suggéré : dernier relevé {fmtKm(s.lastOdo)} + habitude</span>
-        ) : s.lastOdo != null ? (
-          <span className="field-hint">Dernier relevé : {fmtKm(s.lastOdo)}</span>
-        ) : null}
+        {s.lastOdo != null && (
+          <span className="field-hint">
+            Dernier relevé : {fmtKm(s.lastOdo)}
+            {s.odo === '' && '. Le compteur sert à calculer la consommation.'}
+          </span>
+        )}
       </label>
+      {s.odo === '' && s.sameStopOdo != null && (
+        <button type="button" className="chip chip-odo" onClick={() => s.setOdo(String(s.sameStopOdo))}>
+          Même arrêt : {fmtKm(s.sameStopOdo)}
+        </button>
+      )}
+      {s.odo === '' && s.usualOdo != null && (
+        <button
+          type="button"
+          className="chip chip-odo"
+          onClick={() => {
+            // une estimation : on ouvre le champ pour corriger les derniers chiffres
+            s.setOdo(String(s.usualOdo))
+            s.refs.odoInput.current?.focus()
+          }}
+        >
+          Environ {fmtKm(s.usualOdo)}, à corriger
+        </button>
+      )}
 
       {s.warnings.map((w) => (
         <div key={w.id} className="field-warn" role="status">
