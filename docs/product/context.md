@@ -79,8 +79,8 @@ Principes observés dans le code et les décisions récentes :
 
 - Technical: React 19 + Vite + TS, Supabase (PostgreSQL/Auth/Storage),
   `price_per_liter` est une colonne générée (jamais l'envoyer) ; la
-  **modification** d'une saisie exige d'être en ligne (seule la création
-  fonctionne hors ligne).
+  **modification** d'une saisie déjà synchronisée exige d'être en ligne (la
+  création et la suppression fonctionnent hors ligne).
 - Operational: free tiers (1 Go de storage photos) ; inscriptions Supabase
   **actuellement ouvertes** — à fermer après création des comptes (README §2).
 - Legal or regulatory: aucune exigence identifiée (usage familial privé, UE).

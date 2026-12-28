@@ -22,6 +22,9 @@ const server = vi.hoisted(() => ({
   inserts: [] as string[],
   /** réponse imposée à une insertion ; undefined = comportement normal */
   onInsert: (_row: Record<string, unknown>): unknown => undefined,
+  /** réponse imposée à une suppression */
+  onDelete: (): unknown => undefined,
+  removedPhotos: [] as string[],
   onUpload: async (_path: string): Promise<unknown> => ({ error: null }),
   session: true,
 }))
@@ -42,7 +45,7 @@ vi.mock('./supabase', () => {
       storage: {
         from: () => ({
           upload: (path: string) => server.onUpload(path),
-          remove: async () => ({ error: null }),
+          remove: async (paths: string[]) => (server.removedPhotos.push(...paths), { error: null }),
         }),
       },
       from: () => ({
@@ -55,6 +58,10 @@ vi.mock('./supabase', () => {
             server.rows.set(row.id, { ...row })
             return { error: null, status: 201 }
           }),
+        select: () => ({
+          order: async () =>
+            navigator.onLine ? { data: [...server.rows.values()], error: null } : { data: null, ...NO_NETWORK },
+        }),
         update: (patch: object) => {
           const q = query(() => {
             server.rows.set(q.id, { ...server.rows.get(q.id), ...patch })
@@ -63,7 +70,9 @@ vi.mock('./supabase', () => {
           return q
         },
         delete: () => {
-          const q = query(() => (server.rows.delete(q.id), { error: null, status: 204 }))
+          const q = query(
+            () => server.onDelete() ?? (server.rows.delete(q.id), { error: null, status: 204 }),
+          )
           return q
         },
       }),
@@ -71,7 +80,7 @@ vi.mock('./supabase', () => {
   }
 })
 
-import { deleteFillup, saveFillup, updateFillup } from './db'
+import { deleteFillup, loadFillups, loadLocalFillups, saveFillup, updateFillup } from './db'
 import { listOutbox, pendingToFillup } from './outbox'
 import { flushOutbox } from './sync'
 
@@ -89,6 +98,8 @@ beforeEach(() => {
   server.rows.clear()
   server.inserts = []
   server.onInsert = () => undefined
+  server.onDelete = () => undefined
+  server.removedPhotos = []
   server.onUpload = async () => ({ error: null })
   server.session = true
   vi.stubGlobal('navigator', { onLine: true })
@@ -241,6 +252,69 @@ describe('corriger ou supprimer pendant l’envoi', () => {
     const id = await during(async () => deleteFillup(pendingToFillup((await listOutbox())[0])))
     expect(server.rows.has(id)).toBe(false)
     expect(await listOutbox()).toEqual([])
+  })
+})
+
+describe('supprimer une saisie déjà sur le serveur', () => {
+  const offline = (off: boolean) => {
+    vi.stubGlobal('navigator', { onLine: !off })
+    server.onDelete = () => (off ? NO_NETWORK : undefined)
+  }
+  /** Saisie avec photo, envoyée puis relue du serveur */
+  const synced = async () => {
+    await saveFillup(plein(), photo())
+    return (await loadFillups())[0]
+  }
+
+  it('hors ligne, elle disparaît tout de suite, puis du serveur au retour du réseau', async () => {
+    const f = await synced()
+    offline(true)
+    await deleteFillup(f)
+    await flushOutbox()
+    expect(await loadLocalFillups()).toEqual([])
+    expect(await loadFillups()).toEqual([])
+    expect(server.rows.size).toBe(1)
+    offline(false)
+    await flushOutbox()
+    expect(server.rows.size).toBe(0)
+    expect(server.removedPhotos).toEqual([f.photo_path])
+    expect(await listOutbox()).toEqual([])
+    // coupure juste après : la copie du téléphone ne la fait pas réapparaître
+    offline(true)
+    expect(await loadFillups()).toEqual([])
+  })
+
+  it('même si l’écran la croit encore en attente', async () => {
+    offline(true)
+    await saveFillup(plein(), photo())
+    const shown = (await loadLocalFillups())[0]
+    offline(false)
+    await flushOutbox()
+    offline(true)
+    await deleteFillup(shown)
+    offline(false)
+    await flushOutbox()
+    expect(server.rows.size).toBe(0)
+    expect(server.removedPhotos).toEqual([`pump/${shown.id}.webp`])
+  })
+
+  it('réapparaît si le serveur refuse de la supprimer', async () => {
+    const f = await synced()
+    server.onDelete = () => refuse('42501', 403)
+    await deleteFillup(f)
+    await flushOutbox()
+    expect(await listOutbox()).toEqual([])
+    expect((await loadFillups()).map((x) => x.id)).toEqual([f.id])
+  })
+
+  it('part directement si le stockage du téléphone est plein, sinon signale l’échec', async () => {
+    const f = await synced()
+    phone.full = true
+    server.onDelete = () => NO_NETWORK
+    await expect(deleteFillup(f)).rejects.toThrow('Suppression impossible sans réseau')
+    server.onDelete = () => undefined
+    await deleteFillup(f)
+    expect(server.rows.size).toBe(0)
   })
 })
 

@@ -136,9 +136,11 @@ Chaque ligne : date, véhicule, litres ou kWh, prix, €/L ou €/kWh, kilométr
 conso de la période close, lieu, auteur, badges (« ⚡ Recharge »,
 « À compléter », « Estimé », « Partiel·le », « En attente », « Refusée »), vignette photo.
 Toucher une ligne ouvre l'éditeur en plein écran (mêmes champs et garde-fous
-que la création) ; glisser à gauche → Supprimer avec « Annuler » (6 s). Les saisies
-en attente ou refusées se corrigent et se suppriment aussi, même sans réseau. Un invité ne modifie ou
-ne supprime que **ses** saisies.
+que la création) ; glisser à gauche → Supprimer avec « Annuler » (6 s). Supprimer
+fonctionne aussi sans réseau, même pour une saisie déjà synchronisée (UC10). Les saisies
+en attente ou refusées se corrigent aussi sans réseau ; modifier une saisie déjà
+synchronisée demande d'être en ligne. Un invité ne modifie ou ne supprime que
+**ses** saisies.
 
 ### UC6 — Consulter les statistiques
 - **Par véhicule** : conso pondérée et par période (L/100 et/ou kWh/100), coût
@@ -188,6 +190,10 @@ du réseau (`online`), à l'ouverture, au retour dans l'app et chaque minute.
   lisible ; une bannière mène à la correction. Les autres saisies partent.
 - **Correction ou suppression** possibles tant que la saisie attend, même si un
   envoi est en cours (la dernière version l'emporte sur le serveur).
+- **Suppression d'une saisie déjà synchronisée** : possible aussi hors ligne. Elle
+  disparaît tout de suite ; la ligne et sa photo sont effacées du serveur au retour
+  du réseau. Si le serveur refuse, la saisie réapparaît. La **modifier** demande
+  toujours le réseau.
 - Les saisies sans photo partent d'abord ; la photo part avant la ligne en base,
   identifiant idempotent (doublon 23505 toléré).
 
@@ -410,4 +416,4 @@ policy (table invisible via l'API). Bucket photos privé (URLs signées 1 h).
 | Fiabilité | Synchronisation idempotente (id fixes, doublon 23505 toléré) ; suppression optimiste avec « Annuler » (6 s) |
 | Vie privée | Lieu retirable à la saisie ; aucune analytics client ; photos en bucket privé |
 | Coût | Gratuit à l'échelle familiale (Supabase free tier, Vercel hobby) ; usage des API externes (géocodage Nominatim) journalisé dans `api_log` |
-| Limite connue | La **modification** d'une saisie exige d'être en ligne ; seule la **création** fonctionne hors ligne |
+| Limite connue | La **modification** d'une saisie déjà synchronisée exige d'être en ligne ; la **création** et la **suppression** fonctionnent hors ligne |

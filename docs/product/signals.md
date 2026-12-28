@@ -16,6 +16,8 @@ Record observations before turning them into features. Keep evidence, interpreta
 
 | S7 | 2026-12-27 | Analyse complète de l'application (demandée par Patrick), scénarios rejoués sur une copie | Saisie avec un serveur lent, ou contenant une valeur que la base refuse | Application fermée pendant l'envoi : la saisie disparaît. Une saisie refusée reste en tête de file, bloque les suivantes, et ne peut être ni corrigée ni supprimée | Ne jamais perdre une opération | Réseau faible à la station ; toute valeur hors limites | Saisies perdues ou jamais synchronisées, sans explication | Haute (reproduit) ; fréquence réelle inconnue | Décision `2026-12-28-saisie-gardee-avant-envoi` |
 
+| S8 | 2026-12-28 | Patrick, premier essai de la version `f1fc522` | Suppression d'une saisie sans réseau | « Impossible de supprimer hors ligne, j'ai une erreur ». Cause : une saisie déjà synchronisée ne se supprimait qu'avec du réseau | Corriger l'historique, même sans réseau | Toute suppression hors ligne d'une saisie déjà synchronisée | Message d'erreur, la saisie reste dans l'historique | Haute (verbatim, cause identifiée dans le code) | Corrigé — décision `2026-12-28-saisie-gardee-avant-envoi`, point 6 |
+
 ## Review notes
 
 ### 2026-08-30

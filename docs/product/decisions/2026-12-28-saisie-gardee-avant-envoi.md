@@ -2,7 +2,7 @@
 
 - Date: 2026-12-28
 - Status: accepted
-- Related feature: Synchronisation hors ligne (UC10) · Signal S7
+- Related feature: Synchronisation hors ligne (UC10) · Signaux S7 et S8
 
 ## Context
 
@@ -26,6 +26,10 @@ ni supprimée.
    réseau, y compris si un envoi est en cours.
 5. Les saisies sans photo partent d'abord. La photo rapide est gardée sans
    attendre la position, qui complète la saisie ensuite.
+6. La même règle vaut pour les **suppressions**, y compris d'une saisie déjà
+   synchronisée : la demande est gardée sur le téléphone, la saisie disparaît tout
+   de suite, puis la ligne et sa photo sont effacées du serveur au retour du
+   réseau. Si le serveur refuse, la saisie réapparaît.
 
 ## Alternatives
 
@@ -41,7 +45,8 @@ ni supprimée.
   la saisie concernée.
 - Negative: la file porte plus d'états (envoyée, corrigée, supprimée, refusée),
   couverts par `src/lib/sync.test.ts`.
-- Risks: corriger sans réseau une saisie **déjà synchronisée** reste impossible.
+- Risks: modifier sans réseau une saisie **déjà synchronisée** reste impossible ;
+  cette limite ne concerne plus que les modifications.
   Se déconnecter ne vide toujours pas la file.
 
 ## Reversal or review trigger

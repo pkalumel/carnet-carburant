@@ -145,7 +145,8 @@ const version = (i: PendingFillup) => `${i.localId}:${i.rev ?? 0}:${i.deleted ? 
 /** Envoie une saisie ; renvoie le chemin de sa photo */
 export async function sendFillup(item: PendingFillup): Promise<string | null> {
   if (item.deleted) {
-    await deleteRow(item.localId, item.photo && photoPathOf(item.localId, item.photo))
+    const { localId, photo, photoPath } = item
+    await deleteRow(localId, photoPath ?? (photo && photoPathOf(localId, photo)))
     return null
   }
   const photo_path = item.photo ? await uploadPhoto(item.localId, item.photo) : null
@@ -159,13 +160,13 @@ export async function sendFillup(item: PendingFillup): Promise<string | null> {
   return photo_path
 }
 
-/** La saisie envoyée reste visible même si le rechargement suivant échoue */
+/** L'écran reste juste même si le rechargement qui suit l'envoi échoue */
 function rememberSent(item: PendingFillup, photo_path: string | null): Promise<void> {
   const { pending: _p, refused: _r, localPhoto: _l, ...row } = pendingToFillup(item)
   return update<Fillup[]>(CACHE_FILLUPS, (rows = []) => [
-    { ...row, photo_path },
+    ...(item.deleted ? [] : [{ ...row, photo_path }]),
     ...rows.filter((r) => r.id !== row.id),
-  ]).catch(() => {}) // un simple confort d'affichage : la saisie est arrivée
+  ]).catch(() => {}) // un simple confort d'affichage : le serveur est à jour
 }
 
 const settled = new Map<string, () => void>()
@@ -205,10 +206,8 @@ async function drain(): Promise<number> {
       tried.add(version(item))
       try {
         const photoPath = await sendFillup(item)
-        if (!item.deleted) {
-          await rememberSent(item, photoPath)
-          synced++
-        }
+        await rememberSent(item, photoPath)
+        if (!item.deleted) synced++
         // corrigée ou supprimée pendant l'envoi : elle reste, et repart au tour suivant
         await patchOutbox(item.localId, (i) => (version(i) === version(item) ? null : i))
         changed = true

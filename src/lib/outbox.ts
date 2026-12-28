@@ -6,6 +6,8 @@ export interface PendingFillup {
   localId: string
   input: FillupInput
   photo: Blob | null
+  /** suppression d'une ligne déjà sur le serveur : sa photo, à effacer aussi */
+  photoPath?: string | null
   /** un envoi est déjà parti : la ligne existe peut-être côté serveur */
   attempted?: boolean
   /** nombre de corrections depuis la première version */
@@ -30,20 +32,23 @@ export async function addToOutbox(item: PendingFillup): Promise<void> {
 
 /**
  * Modifie une saisie en attente ; `change` renvoie null pour la retirer.
- * Renvoie la saisie telle qu'elle était, ou null si elle n'est plus en attente.
+ * Si elle n'est plus en attente, `missing` est ajoutée à la file à sa place.
+ * Renvoie la saisie telle qu'elle était, ou null si elle n'était pas en attente.
  */
 export async function patchOutbox(
   localId: string,
   change: (item: PendingFillup) => PendingFillup | null,
+  missing?: PendingFillup,
 ): Promise<PendingFillup | null> {
   let before: PendingFillup | null = null
-  await update<PendingFillup[]>(KEY, (items = []) =>
-    items.flatMap((item) => {
+  await update<PendingFillup[]>(KEY, (items = []) => {
+    const next = items.flatMap((item) => {
       if (item.localId !== localId) return [item]
       before = item
       return change(item) ?? []
-    }),
-  )
+    })
+    return before || !missing ? next : [...next, missing]
+  })
   return before
 }
 

@@ -160,20 +160,29 @@ export async function updateFillup(
   return 'synced'
 }
 
+/**
+ * Supprime une saisie, en attente ou déjà sur le serveur. La demande est gardée
+ * sur le téléphone avant l'envoi : elle fonctionne donc aussi sans réseau.
+ */
 export async function deleteFillup(f: Fillup): Promise<void> {
-  // Un envoi a pu partir : on garde la trace de la suppression pour l'effacer
-  // aussi du serveur. Jamais envoyée, la saisie sort simplement de la file.
-  const pending =
-    f.pending && (await patchOutbox(f.id, (i) => (i.attempted ? { ...i, deleted: true } : null)))
-  if (pending) {
-    void flushOutbox()
+  const { localPhoto, ...input } = f
+  const photoPath = f.photo_path ?? (localPhoto ? photoPathOf(f.id, localPhoto) : null)
+  try {
+    // Un envoi a pu partir : on garde la trace de la suppression pour l'effacer
+    // aussi du serveur. Jamais envoyée, la saisie sort simplement de la file.
+    await patchOutbox(f.id, (i) => (i.attempted ? { ...i, deleted: true } : null), {
+      localId: f.id, input, photo: null, photoPath, attempted: true, deleted: true,
+    })
+  } catch {
+    // stockage du téléphone plein ou bloqué : il ne reste que l'envoi direct
+    try {
+      await deleteRow(f.id, photoPath)
+    } catch (err) {
+      throw failure('Suppression impossible', err)
+    }
     return
   }
-  try {
-    await deleteRow(f.id, f.photo_path ?? (f.localPhoto ? photoPathOf(f.id, f.localPhoto) : null))
-  } catch (err) {
-    throw failure('Suppression impossible', err)
-  }
+  void flushOutbox()
 }
 
 // ------------------------------------------------------------
