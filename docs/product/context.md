@@ -47,9 +47,9 @@ Personas documentés dans `docs/SPECIFICATIONS.md` §2 :
 
 ## Critical workflows
 
-- Saisie d'un plein/d'une recharge, y compris hors ligne (outbox IndexedDB,
-  synchronisation idempotente au retour du réseau) — `src/lib/db.ts`,
-  `src/lib/outbox.ts`.
+- Saisie d'un plein/d'une recharge : écrite sur le téléphone avant l'envoi
+  (outbox IndexedDB), synchronisation idempotente, refus corrigibles —
+  `src/lib/outbox.ts`, `src/lib/sync.ts`.
 - Capture rapide photo → brouillon « À compléter » → complétion depuis
   l'historique — `QuickCapture.tsx`, `History.tsx`.
 - Calcul de consommation entre pleins complets munis d'un kilométrage

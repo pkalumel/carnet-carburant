@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react'
-import { saveFillup } from '../lib/db'
+import { saveFillup, updateFillup } from '../lib/db'
 import { captureLocation, reverseGeocode } from '../lib/geo'
 import { downscalePhoto } from '../lib/image'
+import type { SaveStatus } from '../lib/sync'
 import { energiesFor, type Energy, type Vehicle } from '../lib/types'
 import { CameraIcon } from './icons'
 
@@ -16,12 +17,14 @@ interface Props {
   userEmail: string | null
   /** 'card' = grande carte héros ; 'button' = bouton compact [📷 Photo] */
   variant?: 'card' | 'button'
-  onSaved: (status: 'synced' | 'queued') => void
+  onSaved: (saved: { id: string; status: SaveStatus }) => void
+  /** le lieu, trouvé après coup, vient de compléter la saisie */
+  onLocated: () => void
   showToast: (msg: string, kind?: 'ok' | 'err') => void
 }
 
 /** Capture rapide : le geste d'urgence à la pompe ou à la borne → brouillon à compléter */
-export default function QuickCapture({ vehicles, vehicleId, energy, userEmail, variant = 'card', onSaved, showToast }: Props) {
+export default function QuickCapture({ vehicles, vehicleId, energy, userEmail, variant = 'card', onSaved, onLocated, showToast }: Props) {
   const [busy, setBusy] = useState(false)
   const input = useRef<HTMLInputElement>(null)
 
@@ -41,10 +44,11 @@ export default function QuickCapture({ vehicles, vehicleId, energy, userEmail, v
     }
     setBusy(true)
     try {
-      // Photo et position en parallèle : le lieu de la capture EST la station
-      const [blob, loc] = await Promise.all([downscalePhoto(file), captureLocation(5000)])
-      const place = loc ? await reverseGeocode(loc) : null
-      const status = await saveFillup(
+      // Le lieu de la capture EST la station : cherché tout de suite, mais la
+      // photo est gardée sans l'attendre
+      const located = captureLocation(5000)
+      const blob = await downscalePhoto(file)
+      const saved = await saveFillup(
         {
           vehicle_id: vehicle.id,
           filled_at: new Date().toISOString(),
@@ -58,16 +62,23 @@ export default function QuickCapture({ vehicles, vehicleId, energy, userEmail, v
           battery_after_pct: null,
           liters_estimated: false,
           notes: null,
-          lat: loc?.lat ?? null,
-          lng: loc?.lng ?? null,
-          place,
+          lat: null,
+          lng: null,
+          place: null,
           created_by_email: userEmail,
         },
         blob,
       )
       localStorage.setItem(LAST_VEHICLE_KEY, vehicle.id)
       if (input.current) input.current.value = ''
-      onSaved(status)
+      onSaved(saved)
+      void located
+        .then(async (loc) => {
+          if (!loc) return
+          await updateFillup(saved.id, { ...loc, place: await reverseGeocode(loc) }, null)
+          onLocated()
+        })
+        .catch(() => {}) // la saisie reste valable sans lieu
     } catch {
       showToast('Enregistrement impossible', 'err')
     } finally {

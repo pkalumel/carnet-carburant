@@ -65,6 +65,10 @@ export interface Fillup {
   created_at: string
   /** vrai si le plein attend d'être synchronisé vers le serveur */
   pending?: boolean
+  /** motif du refus du serveur, sur une saisie en attente à corriger */
+  refused?: string
+  /** photo encore sur le téléphone (saisie en attente) */
+  localPhoto?: Blob | null
 }
 
 export interface FillupInput {

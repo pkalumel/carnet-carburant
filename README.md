@@ -9,8 +9,9 @@ historique et statistiques (consommation L/100 km, coût mensuel, prix du litre)
 - **Capture rapide** : pas le temps à la pompe ? Photographie l'écran de la pompe —
   le plein est enregistré « à compléter », les chiffres s'encodent plus tard depuis
   l'historique, photo sous les yeux.
-- **Hors ligne** : sans réseau, les pleins (photo comprise) sont stockés sur le
-  téléphone et synchronisés automatiquement au retour de la connexion.
+- **Hors ligne** : chaque saisie (photo comprise) est gardée sur le téléphone
+  jusqu'à ce que le serveur la confirme. Sans réseau, elle part au retour de la
+  connexion.
 - **Consommation** : calculée entre deux pleins *complets* avec kilométrage relevé ;
   les pleins partiels intermédiaires sont correctement comptés.
 
@@ -61,7 +62,7 @@ Chacun ne voit que ses propres véhicules et ceux qu'on a partagés avec lui :
 ```bash
 npm install
 npm run dev        # http://localhost:5173
-npm test           # calculs, compteur, garde-fous
+npm test           # calculs, compteur, garde-fous, envoi
 ```
 
 `npm run build` lance aussi ces tests : un calcul cassé bloque la mise en ligne.
@@ -94,7 +95,8 @@ supabase/schema.sql     # schéma complet, pour une installation neuve
 supabase/migrations/    # mises à jour d'une base existante
 supabase/functions/     # invitations et gestion des comptes
 src/lib/db.ts           # accès aux données + bascule hors ligne
-src/lib/outbox.ts       # file d'attente des pleins saisis hors ligne
+src/lib/outbox.ts       # saisies gardées sur le téléphone jusqu'à confirmation
+src/lib/sync.ts         # envoi des saisies en attente, pannes et refus
 src/lib/stats.ts        # calculs de consommation et de coûts
 src/lib/odometer.ts     # repères du compteur pendant la saisie
 src/components/         # écrans : connexion, saisie, historique, stats

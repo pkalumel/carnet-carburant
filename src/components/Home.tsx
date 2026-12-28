@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useState } from 'react'
-import { getPhotoUrl } from '../lib/db'
+import { useMemo } from 'react'
 import { summarize } from '../lib/stats'
 import {
   fmtDateTime, fmtEur, fmtKwh, fmtLiters, fmtPricePerKwh, fmtPricePerL,
 } from '../lib/format'
 import { energiesFor } from '../lib/types'
+import type { SaveStatus } from '../lib/sync'
 import type { Fillup, Vehicle } from '../lib/types'
+import { usePhoto } from '../lib/usePhoto'
 import AnimatedNumber from './AnimatedNumber'
 import QuickCapture from './QuickCapture'
 import { Meter } from './chartKit'
@@ -18,7 +19,8 @@ interface Props {
   vehicleFilter: string
   userEmail: string | null
   showToast: (msg: string, kind?: 'ok' | 'err') => void
-  onSaved: (status: 'synced' | 'queued', draft: boolean) => void
+  onSaved: (saved: { id: string; status: SaveStatus }) => void
+  onLocated: () => void
   onOpenHistory: () => void
   /** ouvre directement l'éditeur d'un brouillon dans l'Historique */
   onOpenDraft: (id: string) => void
@@ -29,29 +31,21 @@ const num = (v: number | null, digits: number) =>
     ? '—'
     : v.toLocaleString('fr-FR', { minimumFractionDigits: digits, maximumFractionDigits: digits })
 
-function DraftThumb({ path, electric }: { path: string | null; electric: boolean }) {
-  const [url, setUrl] = useState<string | null>(null)
-  useEffect(() => {
-    let alive = true
-    if (path) void getPhotoUrl(path).then((u) => alive && setUrl(u))
-    else setUrl(null)
-    return () => {
-      alive = false
-    }
-  }, [path])
+function DraftThumb({ fillup }: { fillup: Fillup }) {
+  const url = usePhoto(fillup)
   if (url) return <img className="thumb" src={url} alt="" />
   return (
-    <div className={electric ? 'thumb ph elec' : 'thumb ph fuel'}>
+    <div className={fillup.energy === 'electric' ? 'thumb ph elec' : 'thumb ph fuel'}>
       <CameraIcon size={22} />
     </div>
   )
 }
 
 export default function Home({
-  vehicles, fillups, vehicleFilter, userEmail, showToast, onSaved, onOpenHistory, onOpenDraft,
+  vehicles, fillups, vehicleFilter, userEmail, showToast, onSaved, onLocated, onOpenHistory, onOpenDraft,
 }: Props) {
   const real = useMemo(() => fillups.filter((f) => !f.is_draft), [fillups])
-  const drafts = useMemo(() => fillups.filter((f) => f.is_draft && !f.pending), [fillups])
+  const drafts = useMemo(() => fillups.filter((f) => f.is_draft), [fillups])
 
   // Dépense du mois en cours + delta vs mois précédent (dates locales)
   const { monthCost, monthFuel, monthElec, monthName, prevCost, prevName } = useMemo(() => {
@@ -169,7 +163,8 @@ export default function Home({
           vehicleId={vehicleFilter !== 'all' ? vehicleFilter : null}
           userEmail={userEmail}
           variant="button"
-          onSaved={(status) => onSaved(status, true)}
+          onSaved={onSaved}
+          onLocated={onLocated}
           showToast={showToast}
         />
       </div>
@@ -182,7 +177,7 @@ export default function Home({
           </h2>
           {drafts.map((f) => (
             <div key={f.id} className="fillup-item">
-              <DraftThumb path={f.photo_path} electric={f.energy === 'electric'} />
+              <DraftThumb fillup={f} />
               <div className="body">
                 <div className="date">
                   {fmtDateTime(f.filled_at)} · {vehicleName(f.vehicle_id)}

@@ -14,6 +14,8 @@ Record observations before turning them into features. Keep evidence, interpreta
 
 | S6 | 2026-12-27 | Analyse complète de l'application (demandée par Patrick), scénarios rejoués sur une copie | Toute saisie avec compteur ; vue « Tous » de l'accueil | Le compteur « suggéré » est enregistré comme un relevé si personne n'y touche (11 800 km jamais lus dans le test) ; avec « Tous », les coûts au km de deux véhicules s'additionnent (15,9 c€/km affichés au lieu de 8,0) | Connaître la consommation et les coûts réels | Chaque saisie ; chaque ouverture de l'accueil avec deux véhicules | Statistiques fausses sans avertissement | Haute (reproduit) ; la part des relevés passés inventés est inconnue | Décision `2026-12-27-compteur-jamais-prerempli` |
 
+| S7 | 2026-12-27 | Analyse complète de l'application (demandée par Patrick), scénarios rejoués sur une copie | Saisie avec un serveur lent, ou contenant une valeur que la base refuse | Application fermée pendant l'envoi : la saisie disparaît. Une saisie refusée reste en tête de file, bloque les suivantes, et ne peut être ni corrigée ni supprimée | Ne jamais perdre une opération | Réseau faible à la station ; toute valeur hors limites | Saisies perdues ou jamais synchronisées, sans explication | Haute (reproduit) ; fréquence réelle inconnue | Décision `2026-12-28-saisie-gardee-avant-envoi` |
+
 ## Review notes
 
 ### 2026-08-30

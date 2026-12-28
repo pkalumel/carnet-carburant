@@ -7,8 +7,8 @@
 >
 > Production : <https://carnet-carburant.vercel.app> · Code : `github.com/pkalumel/carnet-carburant`
 >
-> Dernière mise à jour : 27 décembre 2026 (compteur jamais prérempli, coût au km
-> de plusieurs véhicules).
+> Dernière mise à jour : 28 décembre 2026 (saisies gardées sur le téléphone avant
+> l'envoi, saisies refusées corrigibles).
 
 ---
 
@@ -102,7 +102,7 @@ graph LR
 | **Acteur** | Propriétaire ou invité du véhicule |
 | **Préconditions** | Connecté ; au moins un véhicule |
 | **Scénario nominal** | 1. Bouton « + » central (depuis n'importe quel onglet) → la saisie s'ouvre en **écran plein cadre** (en-tête fixe ✕ + titre ; le clavier n'apparaît qu'au premier tap sur un champ) · 2. Véhicule et énergie présélectionnés · 3. Saisir **litres** et **prix total** — le prix au litre s'affiche en ligne calculée, jamais saisi · 4. **Kilométrage** : champ vide, dernier relevé rappelé dessous ; un toucher reprend le compteur du même arrêt (l'autre énergie saisie moins de 2 h avant) ou une estimation « à corriger » (dernier relevé + trajet habituel) · 5. « Plein complet » présélectionné (mémorisé par énergie) · 6. Photo/notes/date/lieu dans les sections repliées ou automatiques · 7. Enregistrer (bouton collant en bas) |
-| **Alternatives** | 3a. Donnée requise manquante → bouton secondaire **« Enregistrer et compléter plus tard »** (brouillon « À compléter ») · 7a. Hors ligne → file d'attente locale (UC10) |
+| **Alternatives** | 3a. Donnée requise manquante → bouton secondaire **« Enregistrer et compléter plus tard »** (brouillon « À compléter ») · 7a. Hors ligne, réseau lent ou refus du serveur → la saisie reste sur le téléphone (UC10) |
 | **Postconditions** | Saisie visible par le propriétaire et les invités du véhicule, comptée dans les stats |
 
 ### UC2 — Saisir une recharge électrique
@@ -111,14 +111,14 @@ graph LR
 | **Acteur** | Propriétaire ou invité d'un véhicule électrique ou hybride rechargeable |
 | **Préconditions** | Connecté ; pour le mode domicile : capacité utile de la batterie renseignée sur le véhicule (UC7) |
 | **Scénario nominal** | Segment **« À domicile \| Borne ou station »**, dernière méthode mémorisée par véhicule. **À domicile** (pas de compteur kWh à la maison) : saisir **% batterie avant**, **% après**, **kilométrage** → l'app estime les kWh (capacité × Δ%) et le coût (tarif domicile) : « Environ 38,4 kWh — coût estimé 10,75 € », enregistrés avec le statut **Complet — estimation**. **Borne ou station** : saisir **kWh délivrés**, **prix total**, **kilométrage** — €/kWh calculé, % avant/après facultatifs dans « Photo et détails » |
-| **Alternatives** | Domicile sans capacité renseignée → encart renvoyant vers Réglages · Borne avec prix vide et kWh saisis → chip « Recharge gratuite (0 €) » · % après ≤ % avant → **bloquant** |
+| **Alternatives** | Domicile sans capacité renseignée → encart renvoyant vers Réglages · Borne avec prix vide et kWh saisis → chip « Recharge gratuite (0 €) » · % après ≤ % avant, ou hors de 0 à 100 → **bloquant** |
 | **Postconditions** | kWh (mesurés ou estimés) matérialisés dans `liters`, coût dans `total_price` ; les estimations portent `liters_estimated` (badge « Estimé », exclues de la courbe de prix) |
 
 ### UC3 — Capture rapide
 | | |
 |---|---|
 | **Acteur** | Tout membre (typiquement Marie) |
-| **Scénario nominal** | 1. Bouton « Photo » de l'accueil · 2. Photographier l'écran de la pompe/borne · 3. L'app compresse la photo et crée un **brouillon** (date + lieu = maintenant/ici, chiffres vides) · 4. Bascule vers l'historique, badge « À compléter » |
+| **Scénario nominal** | 1. Bouton « Photo » de l'accueil · 2. Photographier l'écran de la pompe/borne · 3. L'app compresse la photo et crée un **brouillon** (date = maintenant, chiffres vides) ; le lieu le complète dès qu'il est trouvé, sans retenir la photo · 4. Bascule vers l'historique, badge « À compléter » |
 | **Alternatives** | Hors ligne → brouillon + photo en file d'attente (UC10) |
 | **Postconditions** | Brouillon horodaté et géolocalisé ; ignoré des stats tant qu'incomplet |
 
@@ -126,7 +126,7 @@ graph LR
 | | |
 |---|---|
 | **Acteur** | Tout membre ayant accès au véhicule (pas forcément l'auteur) |
-| **Préconditions** | Un brouillon existe ; être en ligne |
+| **Préconditions** | Un brouillon existe ; être en ligne, sauf s'il attend encore sur ce téléphone |
 | **Scénario nominal** | 1. Accueil (carte « À compléter ») ou historique (bandeau) · 2. Ouvrir le brouillon — photo affichée au-dessus du formulaire · 3. Le même formulaire adaptatif que la création (3 champs par mode, y compris le mode % pour une recharge domicile) · 4. Enregistrer → statut définitif |
 
 ### UC5 — Consulter / modifier l'historique
@@ -134,10 +134,10 @@ Liste antichronologique groupée par mois (tableau sur desktop), filtrable par
 véhicule (sélecteur global) et par énergie (Tous / Carburant / Recharges).
 Chaque ligne : date, véhicule, litres ou kWh, prix, €/L ou €/kWh, kilométrage,
 conso de la période close, lieu, auteur, badges (« ⚡ Recharge »,
-« À compléter », « Estimé », « Partiel·le », « En attente »), vignette photo.
+« À compléter », « Estimé », « Partiel·le », « En attente », « Refusée »), vignette photo.
 Toucher une ligne ouvre l'éditeur en plein écran (mêmes champs et garde-fous
 que la création) ; glisser à gauche → Supprimer avec « Annuler » (6 s). Les saisies
-« en attente » (hors ligne) ne sont pas modifiables. Un invité ne modifie ou
+en attente ou refusées se corrigent et se suppriment aussi, même sans réseau. Un invité ne modifie ou
 ne supprime que **ses** saisies.
 
 ### UC6 — Consulter les statistiques
@@ -176,13 +176,23 @@ Les données étant isolées par RLS au niveau propriétaire/invité, un compte
 inconnu ne voit **rien** ; fermer les inscriptions publiques après
 l'installation familiale reste recommandé (hygiène, quota).
 
-### UC10 — Synchronisation hors ligne
-Déclencheur : retour du réseau (`online`) ou ouverture de l'app. Chaque
-saisie en file d'attente est envoyée (photo d'abord, puis ligne en base,
-identifiant idempotent — doublon 23505 toléré) ; en cas de succès elle quitte
-la file. Toast « N pleins synchronisés ✓ ». Le client tolère une base pas
-encore migrée : les colonnes récentes absentes sont retirées de l'insert ou
-de l'update et l'opération est rejouée.
+### UC10 — Synchronisation des saisies
+Chaque saisie est **écrite sur le téléphone avant l'envoi** et n'en sort qu'une
+fois confirmée par le serveur : fermer l'app pendant l'envoi ne perd rien.
+L'écran attend 4 s au plus, puis l'envoi continue seul. Nouvel essai au retour
+du réseau (`online`), à l'ouverture, au retour dans l'app et chaque minute.
+
+- **Panne** (pas de réponse, serveur en erreur, session à renouveler) : la
+  saisie reste « En attente ». Toast « N saisies synchronisées ✓ » à l'arrivée.
+- **Refus** (valeur ou droits) : la saisie est marquée « Refusée » avec un motif
+  lisible ; une bannière mène à la correction. Les autres saisies partent.
+- **Correction ou suppression** possibles tant que la saisie attend, même si un
+  envoi est en cours (la dernière version l'emporte sur le serveur).
+- Les saisies sans photo partent d'abord ; la photo part avant la ligne en base,
+  identifiant idempotent (doublon 23505 toléré).
+
+Le client tolère une base pas encore migrée : une colonne inconnue du serveur
+est retirée et l'opération rejouée. Une valeur refusée n'est jamais effacée.
 
 ### UC11 — Console d'administration
 Réservée aux comptes de la table `admins` (invisible via l'API ; contrôle

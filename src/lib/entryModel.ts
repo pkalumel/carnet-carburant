@@ -45,6 +45,7 @@ export function homeEstimate(
 /** Erreur BLOQUANTE des % (contrairement aux avertissements de plausibilité) */
 export function pctError(beforePct: number | null, afterPct: number | null): string | null {
   if (beforePct == null || afterPct == null) return null
+  if (beforePct < 0 || afterPct > 100) return 'Le niveau de batterie va de 0 à 100 %.'
   if (afterPct <= beforePct) return 'Le niveau après doit dépasser le niveau avant.'
   return null
 }

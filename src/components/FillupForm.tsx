@@ -3,6 +3,7 @@ import { saveFillup } from '../lib/db'
 import { downscalePhoto } from '../lib/image'
 import { fmtDateTime, toLocalInputValue } from '../lib/format'
 import { captureLocation, reverseGeocode, type GeoPoint } from '../lib/geo'
+import type { SaveStatus } from '../lib/sync'
 import { energiesFor, type Energy, type Fillup, type Vehicle } from '../lib/types'
 import { EntryFields, PctFieldsOptional, useEntryState } from './EntryFields'
 import { LAST_VEHICLE_KEY } from './QuickCapture'
@@ -16,7 +17,7 @@ interface Props {
   defaultEnergy?: Energy
   userEmail: string | null
   onClose: () => void
-  onSaved: (status: 'synced' | 'queued', draft: boolean) => void
+  onSaved: (saved: { id: string; status: SaveStatus }, draft: boolean) => void
   showToast: (msg: string, kind?: 'ok' | 'err') => void
 }
 
@@ -143,7 +144,7 @@ export default function FillupForm({ vehicles, fillups, defaultVehicleId, defaul
     setBusy(true)
     try {
       const blob = photo ? await downscalePhoto(photo) : null
-      const status = await saveFillup(
+      const saved = await saveFillup(
         {
           vehicle_id: vehicleId,
           filled_at: new Date(dateStr).toISOString(),
@@ -161,7 +162,7 @@ export default function FillupForm({ vehicles, fillups, defaultVehicleId, defaul
       )
       localStorage.setItem(LAST_VEHICLE_KEY, vehicleId)
       resetForm()
-      onSaved(status, draft)
+      onSaved(saved, draft)
     } catch {
       showToast('Enregistrement impossible', 'err')
     } finally {

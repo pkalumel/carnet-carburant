@@ -1,10 +1,11 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { emailLinkType, supabase } from './lib/supabase'
-import { flushOutbox, loadFillups, loadVehicles } from './lib/db'
+import { loadFillups, loadLocalFillups, loadVehicles } from './lib/db'
 import { checkIsAdmin } from './lib/adminDb'
 import { claimShares } from './lib/sharesDb'
 import { listOutbox } from './lib/outbox'
+import { flushOutbox, onSyncChange, type SaveStatus } from './lib/sync'
 import type { Fillup, Vehicle } from './lib/types'
 import AuthScreen from './components/AuthScreen'
 import SetPasswordScreen from './components/SetPasswordScreen'
@@ -23,6 +24,8 @@ const Admin = lazy(() => import('./components/Admin'))
 type Tab = 'new' | 'history' | 'stats' | 'settings' | 'admin'
 
 const VEHICLE_KEY = 'carnet:vehicle'
+/** Nouvel essai des saisies en attente : un réseau faible ne déclenche pas « online » */
+const RETRY_MS = 60_000
 
 // Raccourci PWA (?action=new|recharge) capturé avant le premier rendu
 const bootAction = new URLSearchParams(window.location.search).get('action')
@@ -36,7 +39,8 @@ export default function App() {
   // « pas encore chargé », pas « aucun véhicule » — on n'affiche rien
   // plutôt que de faire clignoter l'écran « Bienvenue ! » au démarrage.
   const [loaded, setLoaded] = useState(false)
-  const [pendingCount, setPendingCount] = useState(0)
+  // Saisies à renvoyer (un refus attend une correction, pas un nouvel essai)
+  const [hasUnsent, setHasUnsent] = useState(false)
   const [online, setOnline] = useState(navigator.onLine)
   const [tab, setTab] = useState<Tab>('new')
   const [vehicleFilter, setVehicleFilter] = useState<string>(
@@ -85,7 +89,12 @@ export default function App() {
     return () => sub.subscription.unsubscribe()
   }, [])
 
+  const refreshSeq = useRef({ started: 0, shown: 0 })
   const refresh = useCallback(async () => {
+    const seq = ++refreshSeq.current.started
+    // Une saisie gardée sur le téléphone s'affiche sans attendre le serveur
+    const local = await loadLocalFillups()
+    if (seq >= refreshSeq.current.shown) setFillups(local)
     let [v, f] = await Promise.all([loadVehicles(), loadFillups()])
     const outbox = await listOutbox()
     // Course possible juste après la connexion : la requête part avant que la
@@ -95,33 +104,59 @@ export default function App() {
       await new Promise((r) => setTimeout(r, 800))
       ;[v, f] = await Promise.all([loadVehicles(), loadFillups()])
     }
+    // Une réponse plus ancienne, arrivée en retard, n'écrase pas la plus récente
+    if (seq < refreshSeq.current.shown) return
+    refreshSeq.current.shown = seq
     setVehicles(v)
     setFillups(f)
-    setPendingCount(outbox.length)
+    setHasUnsent(outbox.some((i) => !i.refused))
     setLoaded(true)
   }, [])
 
-  // Chargement initial + synchronisation au retour du réseau
+  /** Envoie ce qui attend et annonce ce qui est arrivé (l'écran suit via onSyncChange) */
+  const sync = useCallback(async () => {
+    const n = await flushOutbox()
+    if (n > 0) showToast(n === 1 ? '1 saisie synchronisée ✓' : `${n} saisies synchronisées ✓`)
+  }, [showToast])
+
+  // Chargement initial + synchronisation au retour du réseau. L'affichage
+  // n'attend pas l'envoi : une photo en attente peut prendre du temps.
   useEffect(() => {
     if (!session) {
       setLoaded(false)
       return
     }
-    void flushOutbox().then(() => refresh())
-    const onOnline = async () => {
+    const unsubscribe = onSyncChange(() => void refresh())
+    void refresh()
+    void flushOutbox()
+    const onOnline = () => {
       setOnline(true)
-      const n = await flushOutbox()
-      if (n > 0) showToast(n === 1 ? '1 plein synchronisé ✓' : `${n} pleins synchronisés ✓`)
       void refresh()
+      void sync()
     }
     const onOffline = () => setOnline(false)
     window.addEventListener('online', onOnline)
     window.addEventListener('offline', onOffline)
     return () => {
+      unsubscribe()
       window.removeEventListener('online', onOnline)
       window.removeEventListener('offline', onOffline)
     }
-  }, [session, refresh, showToast])
+  }, [session, refresh, sync])
+
+  // Tant qu'une saisie attend : nouvel essai chaque minute et au retour dans l'app
+  useEffect(() => {
+    if (!session || !hasUnsent) return
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void sync()
+    }
+    const timer = window.setInterval(onVisible, RETRY_MS)
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [session, hasUnsent, sync])
 
   useEffect(() => {
     localStorage.setItem(VEHICLE_KEY, vehicleFilter)
@@ -166,14 +201,13 @@ export default function App() {
       return
     }
     void navigator.serviceWorker?.getRegistration().then((r) => r?.update())
-    const n = await flushOutbox()
+    // Pas de toast « À jour » : la pastille suffit ; on ne signale que
+    // la synchronisation effective de saisies en attente.
+    void sync()
     await refresh()
     void checkIsAdmin().then(setIsAdmin)
     setReloadTick((t) => t + 1)
-    // Pas de toast « À jour » : la pastille suffit ; on ne signale que
-    // la synchronisation effective de pleins en attente.
-    if (n > 0) showToast(n === 1 ? '1 plein synchronisé ✓' : `${n} pleins synchronisés ✓`)
-  }, [refresh, showToast])
+  }, [refresh, showToast, sync])
   const { pull, refreshing } = usePullToRefresh(pullRefresh)
 
   if (session === undefined) return null
@@ -215,6 +249,38 @@ export default function App() {
     vehicleFilter === 'all' ? fillups : fillups.filter((f) => f.vehicle_id === vehicleFilter)
   const userEmail = session.user.email ?? null
   const userId = session.user.id
+  const refused = fillups.filter((f) => f.refused)
+  const waitingCount = fillups.filter((f) => f.pending && !f.refused).length
+
+  function openEntry(id: string) {
+    setVehicleFilter('all') // le véhicule d'une saisie refusée peut avoir disparu
+    setDraftToOpen(id)
+    setTab('history')
+  }
+
+  /** Suite d'un enregistrement, depuis le formulaire comme depuis la photo rapide */
+  function onSaved({ id, status }: { id: string; status: SaveStatus }, draft: boolean) {
+    if (status === 'refused') {
+      showToast('Gardé sur le téléphone, mais refusé par le serveur', 'err', undefined, 6000)
+      openEntry(id)
+    } else {
+      showToast(
+        status === 'queued'
+          ? 'Enregistré sur le téléphone — synchronisation dès que possible'
+          : draft
+            ? 'Photo enregistrée — à compléter dans l’historique'
+            : 'Plein enregistré ✓',
+      )
+      if (draft) setTab('history')
+    }
+    if (!draft) {
+      const n = fillCount + 1
+      setFillCount(n)
+      localStorage.setItem(FILL_COUNT_KEY, String(n))
+    }
+    // une saisie confirmée a déjà rafraîchi l'écran via onSyncChange
+    if (status !== 'synced') void refresh()
+  }
 
   return (
     <>
@@ -309,11 +375,19 @@ export default function App() {
           Hors ligne — les pleins saisis seront synchronisés au retour du réseau
         </div>
       )}
-      {online && pendingCount > 0 && (
+      {online && waitingCount > 0 && (
         <div className="netbanner pending">
-          {pendingCount === 1 ? '1 plein en attente' : `${pendingCount} pleins en attente`} de
+          {waitingCount === 1 ? '1 saisie en attente' : `${waitingCount} saisies en attente`} de
           synchronisation
         </div>
+      )}
+      {refused.length > 0 && (
+        <button className="netbanner refused banner-action" onClick={() => openEntry(refused[0].id)}>
+          {refused.length === 1
+            ? '1 saisie refusée par le serveur'
+            : `${refused.length} saisies refusées par le serveur`}{' '}
+          — corriger
+        </button>
       )}
 
       <main className="content">
@@ -342,22 +416,8 @@ export default function App() {
                   setDraftToOpen(id)
                   setTab('history')
                 }}
-                onSaved={(status, draft) => {
-                  showToast(
-                    status === 'queued'
-                      ? 'Enregistré sur le téléphone — synchronisation dès que possible'
-                      : draft
-                        ? 'Photo enregistrée — à compléter dans l’historique'
-                        : 'Plein enregistré ✓',
-                  )
-                  if (!draft) {
-                    const n = fillCount + 1
-                    setFillCount(n)
-                    localStorage.setItem(FILL_COUNT_KEY, String(n))
-                  }
-                  if (draft) setTab('history')
-                  void refresh()
-                }}
+                onSaved={(saved) => onSaved(saved, true)}
+                onLocated={() => void refresh()}
               />
             )}
           </div>
@@ -438,26 +498,17 @@ export default function App() {
             userEmail={userEmail}
             showToast={showToast}
             onClose={() => setEntryOpen(false)}
-            onSaved={(status, draft) => {
+            onSaved={(saved, draft) => {
+              if (saved.status === 'refused') {
+                setEntryOpen(false)
+              } else {
                 navigator.vibrate?.(30)
                 setSuccessFlash(true)
                 window.setTimeout(() => setEntryOpen(false), 150)
                 window.setTimeout(() => setSuccessFlash(false), 900)
-                showToast(
-                  status === 'queued'
-                    ? 'Enregistré sur le téléphone — synchronisation dès que possible'
-                    : draft
-                      ? 'Photo enregistrée — à compléter dans l’historique'
-                      : 'Plein enregistré ✓',
-                )
-                if (!draft) {
-                  const n = fillCount + 1
-                  setFillCount(n)
-                  localStorage.setItem(FILL_COUNT_KEY, String(n))
-                }
-                if (draft) setTab('history')
-                void refresh()
-              }}
+              }
+              onSaved(saved, draft)
+            }}
           />
         </div>
       )}

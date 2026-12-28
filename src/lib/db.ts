@@ -1,11 +1,15 @@
 import { get as idbGet, set as idbSet } from 'idb-keyval'
 import { supabase } from './supabase'
-import { addToOutbox, listOutbox, removeFromOutbox, type PendingFillup } from './outbox'
+import {
+  addToOutbox, listOutbox, patchOutbox, pendingToFillup, type PendingFillup,
+} from './outbox'
+import {
+  BUCKET, CACHE_FILLUPS, deleteRow, flushOutbox, notifyChange, photoPathOf, sendFillup, sendNow,
+  ServerError, updateRow, uploadPhoto, type SaveStatus,
+} from './sync'
 import type { Fillup, FillupInput, Vehicle } from './types'
 
 const CACHE_VEHICLES = 'cache:vehicles'
-const CACHE_FILLUPS = 'cache:fillups'
-const BUCKET = 'pump-photos'
 
 // ------------------------------------------------------------
 // Véhicules
@@ -63,43 +67,11 @@ export async function deleteVehicle(id: string): Promise<void> {
 // Pleins
 // ------------------------------------------------------------
 
-function pendingToFillup(p: PendingFillup): Fillup {
-  const { input } = p
-  const ppl =
-    input.liters && input.total_price != null && input.liters > 0
-      ? Math.round((input.total_price / input.liters) * 1000) / 1000
-      : null
-  return {
-    id: p.localId,
-    ...input,
-    // entrées mises en file avant la migration : les nouveaux champs manquent
-    battery_before_pct: input.battery_before_pct ?? null,
-    battery_after_pct: input.battery_after_pct ?? null,
-    liters_estimated: input.liters_estimated ?? false,
-    price_per_liter: ppl,
-    photo_path: null,
-    created_by: null, // renseigné par le serveur à la synchronisation
-    created_at: input.filled_at,
-    pending: true,
-  }
-}
-
-/** Tous les pleins (serveur ou cache local), pleins hors ligne inclus, du plus récent au plus ancien */
-export async function loadFillups(): Promise<Fillup[]> {
-  let rows: Fillup[]
-  try {
-    const { data, error } = await supabase
-      .from('fillups')
-      .select('*')
-      .order('filled_at', { ascending: false })
-    if (error) throw error
-    rows = data as Fillup[]
-    await idbSet(CACHE_FILLUPS, rows)
-  } catch {
-    rows = ((await idbGet(CACHE_FILLUPS)) as Fillup[] | undefined) ?? []
-  }
-  const pending = (await listOutbox()).map(pendingToFillup)
-  return [...pending, ...rows]
+/** Saisies en attente et lignes connues, du plus récent au plus ancien */
+function mergePending(outbox: PendingFillup[], rows: Fillup[]): Fillup[] {
+  const local = new Set(outbox.map((i) => i.localId))
+  const pending = outbox.filter((i) => !i.deleted).map(pendingToFillup)
+  return [...pending, ...rows.filter((r) => !local.has(r.id))]
     .map((f) => ({
       // lignes du cache ou du serveur d'avant les migrations
       ...f,
@@ -111,104 +83,97 @@ export async function loadFillups(): Promise<Fillup[]> {
     .sort((a, b) => new Date(b.filled_at).getTime() - new Date(a.filled_at).getTime())
 }
 
-/** Colonnes ajoutées par migrations : retirées une à une si la base n'est pas à jour */
-const OPTIONAL_COLS = ['energy', 'battery_before_pct', 'battery_after_pct', 'liters_estimated']
+const cachedFillups = async () => (await idbGet<Fillup[]>(CACHE_FILLUPS)) ?? []
 
-/** Insertion avec repli si une colonne récente n'existe pas encore côté serveur */
-async function insertFillup(row: Record<string, unknown>): Promise<void> {
-  const attempt = { ...row }
-  for (let i = 0; i <= OPTIONAL_COLS.length; i++) {
-    const { error } = await supabase.from('fillups').insert(attempt)
-    if (!error) return
-    const missing = OPTIONAL_COLS.find((c) => c in attempt && error.message.includes(c))
-    if (!missing) throw error
-    delete attempt[missing]
-  }
+/** Ce que le téléphone sait déjà, sans attendre le réseau */
+export async function loadLocalFillups(): Promise<Fillup[]> {
+  return mergePending(await listOutbox(), await cachedFillups())
 }
 
-async function uploadPhoto(id: string, photo: Blob): Promise<string> {
-  const webp = photo.type === 'image/webp'
-  const path = `pump/${id}.${webp ? 'webp' : 'jpg'}`
-  const { error } = await supabase.storage
-    .from(BUCKET)
-    .upload(path, photo, { contentType: webp ? 'image/webp' : 'image/jpeg', upsert: true })
-  if (error) throw error
-  return path
+/** Tous les pleins (serveur, sinon cache local), saisies en attente comprises */
+export async function loadFillups(): Promise<Fillup[]> {
+  // File lue AVANT le serveur : une saisie qui arrive entre les deux lectures
+  // apparaît encore en attente, plutôt que de disparaître un instant
+  const outbox = await listOutbox()
+  let rows: Fillup[]
+  try {
+    const { data, error } = await supabase
+      .from('fillups')
+      .select('*')
+      .order('filled_at', { ascending: false })
+    if (error) throw error
+    rows = data as Fillup[]
+    await idbSet(CACHE_FILLUPS, rows)
+  } catch {
+    rows = await cachedFillups()
+  }
+  return mergePending(outbox, rows)
 }
 
 /**
- * Enregistre un plein. En ligne : envoi direct (photo comprise).
- * Hors ligne ou en cas d'échec réseau : mise en file d'attente locale.
+ * Enregistre une saisie : sur le téléphone d'abord, vers le serveur ensuite.
+ * Fermer l'application pendant l'envoi ne perd donc rien. Rejette seulement si
+ * ni le téléphone ni le serveur n'ont pu la garder.
  */
 export async function saveFillup(
   input: FillupInput,
   photo: Blob | null,
-): Promise<'synced' | 'queued'> {
-  const id = crypto.randomUUID()
-  if (navigator.onLine) {
-    try {
-      const photo_path = photo ? await uploadPhoto(id, photo) : null
-      await insertFillup({ id, ...input, photo_path })
-      return 'synced'
-    } catch {
-      // on retombe sur la file d'attente locale
-    }
+): Promise<{ id: string; status: SaveStatus }> {
+  const item = { localId: crypto.randomUUID(), input, photo }
+  try {
+    await addToOutbox(item)
+  } catch {
+    // stockage du téléphone plein ou bloqué : il ne reste que l'envoi direct
+    await sendFillup(item)
+    notifyChange()
+    return { id: item.localId, status: 'synced' }
   }
-  await addToOutbox({ localId: id, input, photo })
-  return 'queued'
+  return { id: item.localId, status: await sendNow(item.localId) }
 }
 
-/** Envoie les pleins en attente ; renvoie le nombre synchronisé */
-export async function flushOutbox(): Promise<number> {
-  const items = await listOutbox()
-  let synced = 0
-  for (const item of items) {
-    try {
-      const photo_path = item.photo ? await uploadPhoto(item.localId, item.photo) : null
-      try {
-        await insertFillup({ id: item.localId, ...item.input, photo_path })
-      } catch (err) {
-        // 23505 : déjà inséré lors d'un essai précédent
-        if ((err as { code?: string }).code !== '23505') throw err
-      }
-      await removeFromOutbox(item.localId)
-      synced++
-    } catch {
-      break // réseau toujours indisponible : on réessaiera plus tard
-    }
-  }
-  return synced
-}
+const failure = (what: string, err: unknown) =>
+  new Error(
+    err instanceof ServerError && err.status === 0
+      ? `${what} sans réseau`
+      : `${what} : ${(err as Error).message}`,
+  )
 
 export async function updateFillup(
   id: string,
   patch: Partial<FillupInput>,
   newPhoto: Blob | null,
-): Promise<void> {
-  let photoPatch = {}
-  if (newPhoto) {
-    const photo_path = await uploadPhoto(id, newPhoto)
-    photoPatch = { photo_path }
+): Promise<SaveStatus> {
+  const pending = await patchOutbox(id, (i) => ({
+    ...i,
+    input: { ...i.input, ...patch },
+    photo: newPhoto ?? i.photo,
+    rev: (i.rev ?? 0) + 1,
+    refused: undefined,
+  }))
+  if (pending) return sendNow(id)
+  try {
+    const photo_path = newPhoto && (await uploadPhoto(id, newPhoto))
+    await updateRow(id, { ...patch, ...(photo_path && { photo_path }) })
+  } catch (err) {
+    throw failure('Modification impossible', err)
   }
-  // Même repli « colonne absente » que l'insertion (base pas encore migrée)
-  const attempt: Record<string, unknown> = { ...patch, ...photoPatch }
-  for (let i = 0; i <= OPTIONAL_COLS.length; i++) {
-    const { error } = await supabase.from('fillups').update(attempt).eq('id', id)
-    if (!error) return
-    const missing = OPTIONAL_COLS.find((c) => c in attempt && error.message.includes(c))
-    if (!missing) throw new Error(`Modification impossible : ${error.message}`)
-    delete attempt[missing]
-  }
+  return 'synced'
 }
 
 export async function deleteFillup(f: Fillup): Promise<void> {
-  if (f.pending) {
-    await removeFromOutbox(f.id)
+  // Un envoi a pu partir : on garde la trace de la suppression pour l'effacer
+  // aussi du serveur. Jamais envoyée, la saisie sort simplement de la file.
+  const pending =
+    f.pending && (await patchOutbox(f.id, (i) => (i.attempted ? { ...i, deleted: true } : null)))
+  if (pending) {
+    void flushOutbox()
     return
   }
-  const { error } = await supabase.from('fillups').delete().eq('id', f.id)
-  if (error) throw new Error(`Suppression impossible : ${error.message}`)
-  if (f.photo_path) await supabase.storage.from(BUCKET).remove([f.photo_path])
+  try {
+    await deleteRow(f.id, f.photo_path ?? (f.localPhoto ? photoPathOf(f.id, f.localPhoto) : null))
+  } catch (err) {
+    throw failure('Suppression impossible', err)
+  }
 }
 
 // ------------------------------------------------------------

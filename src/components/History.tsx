@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { fillupStatus } from '../lib/completeness'
-import { deleteFillup, getPhotoUrl, updateFillup } from '../lib/db'
+import { deleteFillup, updateFillup } from '../lib/db'
 import { downscalePhoto } from '../lib/image'
 import {
   fmtConso, fmtConsoElec, fmtDateTime, fmtEur, fmtKm, fmtKwh, fmtLiters, fmtPricePerKwh,
@@ -11,6 +11,7 @@ import { consumptionSeries, summarize, type ConsoPoint } from '../lib/stats'
 import { Meter } from './chartKit'
 import { EntryFields, PctFieldsOptional, useEntryState } from './EntryFields'
 import { energiesFor, type Energy, type Fillup, type Vehicle } from '../lib/types'
+import { usePhoto } from '../lib/usePhoto'
 import { AttachIcon, BoltIcon, ClockIcon, PinIcon, PumpIcon, SaveIcon, TrashIcon, XIcon } from './icons'
 
 interface Props {
@@ -33,23 +34,21 @@ interface Props {
   ) => void
 }
 
-function usePhotoUrl(path: string | null) {
-  const [url, setUrl] = useState<string | null>(null)
-  useEffect(() => {
-    let alive = true
-    if (path) void getPhotoUrl(path).then((u) => alive && setUrl(u))
-    else setUrl(null)
-    return () => {
-      alive = false
-    }
-  }, [path])
-  return url
-}
-
-function Thumb({ path }: { path: string }) {
-  const url = usePhotoUrl(path)
+function Thumb({ fillup }: { fillup: Fillup }) {
+  const url = usePhoto(fillup)
   if (!url) return <div className="thumb" aria-hidden />
   return <img className="thumb" src={url} alt="Photo de la pompe" />
+}
+
+/** Saisie encore sur le téléphone : en attente du réseau, ou refusée */
+function PendingBadge({ fillup }: { fillup: Fillup }) {
+  if (!fillup.pending) return null
+  if (fillup.refused) return <span className="badge badge-refused">Refusée</span>
+  return (
+    <span className="pending-dot" title="En attente de synchronisation">
+      <ClockIcon size={13} />
+    </span>
+  )
 }
 
 // ------------------------------------------------------------
@@ -81,7 +80,7 @@ function Editor({
   const [newPhoto, setNewPhoto] = useState<File | null>(null)
   const [busy, setBusy] = useState(false)
   const photoInput = useRef<HTMLInputElement>(null)
-  const photoUrl = usePhotoUrl(fillup.photo_path)
+  const photoUrl = usePhoto(fillup)
 
   // Le choix d'énergie ne survit que s'il reste valable pour le véhicule choisi
   const vehicle = vehicles.find((v) => v.id === vehicleId)
@@ -108,7 +107,7 @@ function Editor({
     setBusy(true)
     try {
       const blob = newPhoto ? await downscalePhoto(newPhoto) : null
-      await updateFillup(
+      const status = await updateFillup(
         fillup.id,
         {
           vehicle_id: vehicleId,
@@ -121,7 +120,16 @@ function Editor({
         },
         blob,
       )
-      showToast(fillup.is_draft ? 'Plein complété ✓' : 'Plein modifié ✓', 'ok')
+      if (status === 'refused') {
+        // l'éditeur reste ouvert : le nouveau motif s'affiche en haut
+        showToast('Le serveur refuse encore cette saisie', 'err')
+        return
+      }
+      showToast(
+        status === 'queued'
+          ? 'Gardé sur le téléphone — synchronisation dès que possible'
+          : fillup.is_draft ? 'Plein complété ✓' : 'Plein modifié ✓',
+      )
       onDone()
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Modification impossible', 'err')
@@ -155,6 +163,14 @@ function Editor({
       <div className="page-modal-body">
     <form className="card entry-form" onSubmit={submit}>
       <div className="sheet-body">
+      {fillup.refused && (
+        <div className="field-warn refused" role="alert">
+          <div className="warn-msg">
+            Cette saisie est gardée sur le téléphone, mais le serveur l’a refusée. {fillup.refused}{' '}
+            Corrige-la ou supprime-la.
+          </div>
+        </div>
+      )}
       {photoUrl && <img className="photo-full" src={photoUrl} alt={electric ? 'Écran de la borne' : 'Écran de la pompe'} />}
       {fillup.lat != null && fillup.lng != null && (
         <div className="geo-line">
@@ -194,7 +210,7 @@ function Editor({
         </div>
       )}
       <EntryFields state={entry} />
-      {vehicles.length > 1 && (
+      {(vehicles.length > 1 || !vehicle) && (
         <div className="field">
           <span className="lbl">Véhicule</span>
           <div className="chips wrap">
@@ -238,7 +254,7 @@ function Editor({
         onClick={() => photoInput.current?.click()}
       >
         <AttachIcon />
-        {newPhoto ? `Nouvelle photo : ${newPhoto.name}` : fillup.photo_path ? 'Remplacer la photo' : 'Joindre une photo'}
+        {newPhoto ? `Nouvelle photo : ${newPhoto.name}` : photoUrl ? 'Remplacer la photo' : 'Joindre une photo'}
       </button>
       <input ref={photoInput} type="file" accept="image/*" capture="environment" hidden onChange={(e) => setNewPhoto(e.target.files?.[0] ?? null)} />
       <button type="button" className="btn-ghost" style={{ width: '100%' }} onClick={onDone} disabled={busy}>
@@ -437,10 +453,11 @@ export default function History({
     () => new Set(vehicles.filter((v) => v.user_id === userId).map((v) => v.id)),
     [vehicles, userId],
   )
-  const canEdit = (f: Fillup) => myVehicles.has(f.vehicle_id) || f.created_by === userId
+  const canEdit = (f: Fillup) =>
+    f.pending || myVehicles.has(f.vehicle_id) || f.created_by === userId
 
   const drafts = fillups.filter((f) => f.is_draft && canEdit(f))
-  const editing = fillups.find((f) => f.id === editingId && !f.pending) ?? null
+  const editing = fillups.find((f) => f.id === editingId) ?? null
 
   const hasBothEnergies = useMemo(
     () => fillups.some((f) => f.energy === 'electric') && fillups.some((f) => f.energy !== 'electric'),
@@ -644,10 +661,6 @@ export default function History({
                   <tr
                     className="rowlink"
                     onClick={() => {
-                      if (f.pending) {
-                        showToast('Ce plein sera modifiable après synchronisation', 'err')
-                        return
-                      }
                       if (!canEdit(f)) {
                         showToast('Seul l’auteur ou le propriétaire peut modifier cette saisie', 'err')
                         return
@@ -686,11 +699,7 @@ export default function History({
                           Estimé
                         </span>
                       )}
-                      {f.pending && (
-                    <span className="pending-dot" title="En attente de synchronisation">
-                      <ClockIcon size={13} />
-                    </span>
-                  )}
+                      <PendingBadge fillup={f} />
                       {!f.is_full && !f.is_draft && (
                         <span className="badge badge-partial">{electric ? 'Partielle' : 'Partiel'}</span>
                       )}
@@ -720,7 +729,7 @@ export default function History({
         return (
           <SwipeRow
             key={f.id}
-            enabled={canEdit(f) && !f.pending}
+            enabled={canEdit(f)}
             open={swipeOpenId === f.id}
             onOpenChange={(o) => setSwipeOpenId(o ? f.id : null)}
             onDelete={() => {
@@ -737,10 +746,6 @@ export default function History({
                   setSwipeOpenId(null)
                   return
                 }
-                if (f.pending) {
-                  showToast('Ce plein sera modifiable après synchronisation', 'err')
-                  return
-                }
                 if (!canEdit(f)) {
                   showToast('Seul l’auteur ou le propriétaire peut modifier cette saisie', 'err')
                   return
@@ -748,8 +753,8 @@ export default function History({
                 setEditingId(f.id)
               }}
             >
-              {f.photo_path ? (
-                <Thumb path={f.photo_path} />
+              {f.photo_path || f.localPhoto ? (
+                <Thumb fillup={f} />
               ) : (
                 <div className={electric ? 'thumb ph elec' : 'thumb ph fuel'}>
                   {electric ? <BoltIcon size={22} /> : <PumpIcon size={22} />}
@@ -765,11 +770,7 @@ export default function History({
                       Estimé
                     </span>
                   )}
-                  {f.pending && (
-                    <span className="pending-dot" title="En attente de synchronisation">
-                      <ClockIcon size={13} />
-                    </span>
-                  )}
+                  <PendingBadge fillup={f} />
                   {!f.is_full && !f.is_draft && (
                     <span className="badge badge-partial">{electric ? 'Partielle' : 'Partiel'}</span>
                   )}

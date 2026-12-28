@@ -299,6 +299,13 @@ html, body {
 }
 .netbanner.offline { background: var(--accent); color: var(--on-accent); }
 .netbanner.pending { background: var(--accent-soft); color: var(--ink-80); }
+/* Refus du serveur : texte en encre, le rouge ne tient pas 4,5:1 en thème sombre */
+.netbanner.refused {
+  background: var(--danger-soft);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1.5px var(--danger-line);
+  width: calc(100% - 32px);
+}
 .netbanner.update { background: var(--hero-bg); color: var(--on-ink); width: calc(100% - 32px); }
 /* Bannière tappable : un raccourci, pas une consigne */
 button.banner-action {
@@ -833,6 +840,7 @@ nav.tabs .inner > button:not(.tab-plus):active,
 .badge-estim { background: var(--ink-08); color: var(--ink-80); border: 1px dotted var(--ink-64); }
 .badge-partial { background: var(--ink-08); color: var(--ink-80); }
 .badge-pending { background: var(--ink-08); color: var(--ink-80); border: 1px dashed var(--ink-64); }
+.badge-refused { background: var(--danger-soft); color: var(--ink); border: 1px solid var(--danger-line); }
 .badge-elec { background: var(--ok-soft); color: var(--ok); }
 /* Croix de retrait dans un badge (partage) : cible élargie à 28 px —
    exception documentée à la règle 44 px (cible en ligne, WCAG 2.5.8) */
@@ -1359,6 +1367,12 @@ html, body { overscroll-behavior-y: none; }
   font-size: 12px;
   font-weight: 600;
   line-height: 1.4;
+}
+.field-warn.refused {
+  background: var(--danger-soft);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1.5px var(--danger-line);
+  margin-bottom: 16px;
 }
 .field-warn .warn-msg { display: flex; gap: 8px; }
 .field-warn .warn-actions { display: flex; gap: 8px; }
