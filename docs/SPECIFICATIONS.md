@@ -174,6 +174,8 @@ aussi les saisies). Seul le propriétaire modifie son véhicule.
 E-mail + mot de passe (Supabase Auth). Création de compte depuis l'écran de
 connexion, définition du mot de passe via lien d'invitation ou de
 récupération (`SetPasswordScreen`). Changement de mot de passe dans Réglages.
+La connexion n'est redemandée qu'après une déconnexion ou un refus du serveur,
+jamais faute de réseau (UC10).
 Les données étant isolées par RLS au niveau propriétaire/invité, un compte
 inconnu ne voit **rien** ; fermer les inscriptions publiques après
 l'installation familiale reste recommandé (hygiène, quota).
@@ -196,6 +198,17 @@ du réseau (`online`), à l'ouverture, au retour dans l'app et chaque minute.
   toujours le réseau.
 - Les saisies sans photo partent d'abord ; la photo part avant la ligne en base,
   identifiant idempotent (doublon 23505 toléré).
+
+**Ouverture** : l'app s'ouvre tout de suite sur la copie du téléphone, propre à
+chaque compte, puis l'actualise.
+
+- **Sans réseau**, elle s'ouvre avec le dernier compte connu, même si la session a
+  expiré. La session se renouvelle seule au retour du réseau, puis les saisies en
+  attente partent (jusqu'à une minute ou deux).
+- **Connexion redemandée** (déconnexion ou refus du serveur) : les saisies en
+  attente sont gardées.
+- **Sans copie sur le téléphone** : écran « Chargement… », puis « Réessayer » en
+  cas d'échec.
 
 Le client tolère une base pas encore migrée : une colonne inconnue du serveur
 est retirée et l'opération rejouée. Une valeur refusée n'est jamais effacée.

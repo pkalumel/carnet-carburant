@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
-import { emailLinkType, supabase } from './lib/supabase'
-import { loadFillups, loadLocalFillups, loadVehicles } from './lib/db'
+import { emailLinkType, storedSession, supabase } from './lib/supabase'
+import { loadFillups, loadLocalFillups, loadLocalVehicles, loadVehicles } from './lib/db'
 import { checkIsAdmin } from './lib/adminDb'
 import { claimShares } from './lib/sharesDb'
 import { listOutbox } from './lib/outbox'
@@ -9,6 +9,7 @@ import { flushOutbox, onSyncChange, type SaveStatus } from './lib/sync'
 import type { Fillup, Vehicle } from './lib/types'
 import AuthScreen from './components/AuthScreen'
 import SetPasswordScreen from './components/SetPasswordScreen'
+import Splash from './components/Splash'
 import FillupForm from './components/FillupForm'
 import Home from './components/Home'
 import History from './components/History'
@@ -32,13 +33,19 @@ const bootAction = new URLSearchParams(window.location.search).get('action')
 if (bootAction) window.history.replaceState({}, '', window.location.pathname)
 
 export default function App() {
-  const [session, setSession] = useState<Session | null | undefined>(undefined)
+  // Ouverture immédiate avec le dernier compte connu, même sans réseau ; un lien
+  // reçu par e-mail peut en désigner un autre, on attend alors sa session
+  const [session, setSession] = useState<Session | null | undefined>(() =>
+    emailLinkType ? undefined : (storedSession() ?? undefined),
+  )
   const [vehicles, setVehicles] = useState<Vehicle[]>([])
   const [fillups, setFillups] = useState<Fillup[]>([])
   // Premier chargement accompli : avant lui, une liste vide veut dire
   // « pas encore chargé », pas « aucun véhicule » — on n'affiche rien
   // plutôt que de faire clignoter l'écran « Bienvenue ! » au démarrage.
   const [loaded, setLoaded] = useState(false)
+  // Ni le serveur ni le téléphone n'ont pu donner les véhicules
+  const [loadFailed, setLoadFailed] = useState(false)
   // Saisies à renvoyer (un refus attend une correction, pas un nouvel essai)
   const [hasUnsent, setHasUnsent] = useState(false)
   const [online, setOnline] = useState(navigator.onLine)
@@ -84,33 +91,64 @@ export default function App() {
 
   // Session Supabase
   useEffect(() => {
-    void supabase.auth.getSession().then(({ data }) => setSession(data.session))
-    const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => setSession(s))
+    // « Aucune session » peut vouloir dire « pas de réseau pour la renouveler » :
+    // on garde la dernière connue tant que supabase-js ne l'a pas effacée
+    const apply = (s: Session | null) => {
+      const next = s ?? storedSession()
+      setSession((cur) => (cur && cur.access_token === next?.access_token ? cur : next))
+    }
+    void supabase.auth.getSession().then(({ data }) => apply(data.session))
+    const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => apply(s))
     return () => sub.subscription.unsubscribe()
   }, [])
+
+  // Un compte ne montre jamais les données d'un autre
+  const accountId = session?.user.id
+  useEffect(() => {
+    setLoaded(false)
+    setVehicles([])
+    setFillups([])
+  }, [accountId])
 
   const refreshSeq = useRef({ started: 0, shown: 0 })
   const refresh = useCallback(async () => {
     const seq = ++refreshSeq.current.started
-    // Une saisie gardée sur le téléphone s'affiche sans attendre le serveur
-    const local = await loadLocalFillups()
-    if (seq >= refreshSeq.current.shown) setFillups(local)
+    // Une réponse plus ancienne, arrivée en retard, n'écrase pas la plus récente
+    const isLate = () => seq < refreshSeq.current.shown
+    const showUnsent = async () => {
+      const outbox = await listOutbox()
+      if (!isLate()) setHasUnsent(outbox.some((i) => !i.refused))
+    }
+    setLoadFailed(false)
+
+    // Ce que le téléphone sait déjà s'affiche sans attendre le serveur
+    const [localV, localF] = await Promise.all([loadLocalVehicles(), loadLocalFillups()])
+    if (isLate()) return
+    refreshSeq.current.shown = seq
+    setFillups(localF)
+    if (localV.length > 0) {
+      setVehicles((shown) => (shown.length > 0 ? shown : localV))
+      setLoaded(true)
+    }
+    await showUnsent()
+
     let [v, f] = await Promise.all([loadVehicles(), loadFillups()])
-    const outbox = await listOutbox()
     // Course possible juste après la connexion : la requête part avant que la
     // session soit active et retombe sur un cache vide alors que des pleins
     // existent. Un nouvel essai après un court délai suffit.
-    if (v.length === 0 && f.some((x) => !x.pending)) {
+    if (v?.length === 0 && f.some((x) => !x.pending)) {
       await new Promise((r) => setTimeout(r, 800))
       ;[v, f] = await Promise.all([loadVehicles(), loadFillups()])
     }
-    // Une réponse plus ancienne, arrivée en retard, n'écrase pas la plus récente
-    if (seq < refreshSeq.current.shown) return
-    refreshSeq.current.shown = seq
-    setVehicles(v)
+    if (isLate()) return
     setFillups(f)
-    setHasUnsent(outbox.some((i) => !i.refused))
-    setLoaded(true)
+    if (v) {
+      setVehicles(v)
+      setLoaded(true)
+    } else {
+      setLoadFailed(true)
+    }
+    await showUnsent()
   }, [])
 
   /** Envoie ce qui attend et annonce ce qui est arrivé (l'écran suit via onSyncChange) */
@@ -122,10 +160,7 @@ export default function App() {
   // Chargement initial + synchronisation au retour du réseau. L'affichage
   // n'attend pas l'envoi : une photo en attente peut prendre du temps.
   useEffect(() => {
-    if (!session) {
-      setLoaded(false)
-      return
-    }
+    if (!session) return
     const unsubscribe = onSyncChange(() => void refresh())
     void refresh()
     void flushOutbox()
@@ -210,7 +245,7 @@ export default function App() {
   }, [refresh, showToast, sync])
   const { pull, refreshing } = usePullToRefresh(pullRefresh)
 
-  if (session === undefined) return null
+  if (session === undefined) return <Splash />
   if (!session) return <AuthScreen />
   if (needsPassword) {
     return (
@@ -243,7 +278,7 @@ export default function App() {
 
   // Données pas encore là : on prolonge l'écran de lancement plutôt que de
   // faire clignoter l'onboarding « Bienvenue ! » ou des écrans vides.
-  if (!loaded) return null
+  if (!loaded) return <Splash onRetry={loadFailed ? () => void refresh() : undefined} />
 
   const filtered =
     vehicleFilter === 'all' ? fillups : fillups.filter((f) => f.vehicle_id === vehicleFilter)

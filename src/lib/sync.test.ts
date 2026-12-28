@@ -6,6 +6,7 @@ const phone = vi.hoisted(() => ({ store: new Map<string, unknown>(), full: false
 vi.mock('idb-keyval', () => ({
   get: async (k: string) => structuredClone(phone.store.get(k)),
   set: async (k: string, v: unknown) => void phone.store.set(k, structuredClone(v)),
+  del: async (k: string) => void phone.store.delete(k),
   update: async (k: string, change: (old: unknown) => unknown) => {
     if (phone.full) throw new Error('QuotaExceededError')
     phone.store.set(k, structuredClone(change(structuredClone(phone.store.get(k)))))
@@ -27,6 +28,7 @@ const server = vi.hoisted(() => ({
   removedPhotos: [] as string[],
   onUpload: async (_path: string): Promise<unknown> => ({ error: null }),
   session: true,
+  account: 'A',
 }))
 vi.mock('./supabase', () => {
   const query = (run: () => unknown) => {
@@ -40,6 +42,8 @@ vi.mock('./supabase', () => {
     return q
   }
   return {
+    // reste sur le téléphone même quand la session ne peut pas être renouvelée
+    storedSession: () => (server.account ? { user: { id: server.account } } : null),
     supabase: {
       auth: { getSession: async () => ({ data: { session: server.session ? {} : null } }) },
       storage: {
@@ -59,8 +63,11 @@ vi.mock('./supabase', () => {
             return { error: null, status: 201 }
           }),
         select: () => ({
-          order: async () =>
-            navigator.onLine ? { data: [...server.rows.values()], error: null } : { data: null, ...NO_NETWORK },
+          order: async () => {
+            if (!navigator.onLine) return { data: null, ...NO_NETWORK }
+            // sans compte, les règles d'accès ne laissent rien voir
+            return { data: server.session ? [...server.rows.values()] : [], error: null }
+          },
         }),
         update: (patch: object) => {
           const q = query(() => {
@@ -80,7 +87,9 @@ vi.mock('./supabase', () => {
   }
 })
 
-import { deleteFillup, loadFillups, loadLocalFillups, saveFillup, updateFillup } from './db'
+import {
+  deleteFillup, loadFillups, loadLocalFillups, loadLocalVehicles, loadVehicles, saveFillup, updateFillup,
+} from './db'
 import { listOutbox, pendingToFillup } from './outbox'
 import { flushOutbox } from './sync'
 
@@ -102,6 +111,7 @@ beforeEach(() => {
   server.removedPhotos = []
   server.onUpload = async () => ({ error: null })
   server.session = true
+  server.account = 'A'
   vi.stubGlobal('navigator', { onLine: true })
   vi.useRealTimers()
 })
@@ -315,6 +325,47 @@ describe('supprimer une saisie déjà sur le serveur', () => {
     server.onDelete = () => undefined
     await deleteFillup(f)
     expect(server.rows.size).toBe(0)
+  })
+})
+
+describe('la copie du téléphone', () => {
+  it('n’est pas effacée quand la session n’a pas pu être renouvelée', async () => {
+    await saveFillup(plein(), null)
+    await loadFillups()
+    server.session = false
+    expect(await loadFillups()).toHaveLength(1)
+    expect(await loadLocalFillups()).toHaveLength(1)
+  })
+
+  it('n’est jamais montrée à un autre compte', async () => {
+    await saveFillup(plein(), null)
+    await loadFillups()
+    server.account = 'B'
+    expect(await loadLocalFillups()).toEqual([])
+    server.account = 'A'
+    expect(await loadLocalFillups()).toHaveLength(1)
+  })
+
+  it('d’avant la séparation par compte va au compte connecté, sinon elle est effacée', async () => {
+    const local = async (account: string) => {
+      server.account = account
+      phone.store.set('cache:vehicles', [{ id: 'V' }])
+      vi.resetModules()
+      const { loadLocalVehicles } = await import('./db')
+      return [(await loadLocalVehicles()).length, phone.store.has('cache:vehicles')]
+    }
+    expect(await local('A')).toEqual([1, false])
+    expect(await local('')).toEqual([0, false])
+  })
+
+  it('distingue « aucun véhicule » de « impossible à savoir »', async () => {
+    vi.stubGlobal('navigator', { onLine: false })
+    expect(await loadVehicles()).toBeNull()
+    vi.stubGlobal('navigator', { onLine: true })
+    expect(await loadVehicles()).toEqual([])
+    vi.stubGlobal('navigator', { onLine: false })
+    expect(await loadVehicles()).toEqual([])
+    expect(await loadLocalVehicles()).toEqual([])
   })
 })
 

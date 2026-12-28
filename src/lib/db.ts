@@ -1,30 +1,60 @@
-import { get as idbGet, set as idbSet } from 'idb-keyval'
-import { supabase } from './supabase'
+import { del as idbDel, get as idbGet, set as idbSet } from 'idb-keyval'
+import { storedSession, supabase } from './supabase'
 import {
   addToOutbox, listOutbox, patchOutbox, pendingToFillup, type PendingFillup,
 } from './outbox'
 import {
-  BUCKET, CACHE_FILLUPS, deleteRow, flushOutbox, notifyChange, photoPathOf, sendFillup, sendNow,
+  BUCKET, cacheKey, deleteRow, flushOutbox, notifyChange, photoPathOf, sendFillup, sendNow,
   ServerError, updateRow, uploadPhoto, type SaveStatus,
 } from './sync'
 import type { Fillup, FillupInput, Vehicle } from './types'
 
-const CACHE_VEHICLES = 'cache:vehicles'
+/** Copies d'avant la séparation par compte : reprises par le compte connecté, puis effacées */
+async function adoptOldCopies() {
+  const copies = (['vehicles', 'fillups'] as const).map((n) => [`cache:${n}`, cacheKey(n)])
+  const signedIn = storedSession() !== null
+  for (const [old, key] of copies) {
+    const rows = await idbGet(old)
+    if (rows && signedIn) await idbSet(key, rows)
+    await idbDel(old)
+  }
+}
+const adopted = adoptOldCopies().catch(() => {})
+
+const cached = async <T>(key: string) => {
+  await adopted
+  return idbGet<T[]>(key)
+}
+
+/** Lit le serveur, sinon la copie du téléphone ; null si aucun des deux ne sait */
+async function load<T>(
+  name: 'vehicles' | 'fillups',
+  read: () => PromiseLike<{ data: unknown; error: unknown }>,
+): Promise<T[] | null> {
+  const key = cacheKey(name) // avant la requête : le compte peut changer pendant
+  try {
+    // Session pas encore renouvelée : la requête partirait sans compte, et le
+    // serveur répondrait une liste vide qui effacerait la copie du téléphone
+    if (!(await supabase.auth.getSession()).data.session) throw new Error('Session à renouveler')
+    const { data, error } = await read()
+    if (error) throw error
+    await idbSet(key, data).catch(() => {})
+    return data as T[]
+  } catch {
+    return (await cached<T>(key)) ?? null
+  }
+}
 
 // ------------------------------------------------------------
 // Véhicules
 // ------------------------------------------------------------
 
-export async function loadVehicles(): Promise<Vehicle[]> {
-  try {
-    const { data, error } = await supabase.from('vehicles').select('*').order('created_at')
-    if (error) throw error
-    await idbSet(CACHE_VEHICLES, data)
-    return data as Vehicle[]
-  } catch {
-    return ((await idbGet(CACHE_VEHICLES)) as Vehicle[] | undefined) ?? []
-  }
-}
+/** Ce que le téléphone sait déjà, sans attendre le réseau */
+export const loadLocalVehicles = async () => (await cached<Vehicle>(cacheKey('vehicles'))) ?? []
+
+/** Tous les véhicules ; null si ni le serveur ni le téléphone n'ont pu les donner */
+export const loadVehicles = () =>
+  load<Vehicle>('vehicles', () => supabase.from('vehicles').select('*').order('created_at'))
 
 export async function addVehicle(
   name: string,
@@ -83,11 +113,9 @@ function mergePending(outbox: PendingFillup[], rows: Fillup[]): Fillup[] {
     .sort((a, b) => new Date(b.filled_at).getTime() - new Date(a.filled_at).getTime())
 }
 
-const cachedFillups = async () => (await idbGet<Fillup[]>(CACHE_FILLUPS)) ?? []
-
 /** Ce que le téléphone sait déjà, sans attendre le réseau */
 export async function loadLocalFillups(): Promise<Fillup[]> {
-  return mergePending(await listOutbox(), await cachedFillups())
+  return mergePending(await listOutbox(), (await cached<Fillup>(cacheKey('fillups'))) ?? [])
 }
 
 /** Tous les pleins (serveur, sinon cache local), saisies en attente comprises */
@@ -95,19 +123,10 @@ export async function loadFillups(): Promise<Fillup[]> {
   // File lue AVANT le serveur : une saisie qui arrive entre les deux lectures
   // apparaît encore en attente, plutôt que de disparaître un instant
   const outbox = await listOutbox()
-  let rows: Fillup[]
-  try {
-    const { data, error } = await supabase
-      .from('fillups')
-      .select('*')
-      .order('filled_at', { ascending: false })
-    if (error) throw error
-    rows = data as Fillup[]
-    await idbSet(CACHE_FILLUPS, rows)
-  } catch {
-    rows = await cachedFillups()
-  }
-  return mergePending(outbox, rows)
+  const rows = await load<Fillup>('fillups', () =>
+    supabase.from('fillups').select('*').order('filled_at', { ascending: false }),
+  )
+  return mergePending(outbox, rows ?? [])
 }
 
 /**

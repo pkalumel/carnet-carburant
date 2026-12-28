@@ -1142,6 +1142,10 @@ nav.tabs button.active {
   position: relative;
 }
 .auth-logo h1 em { font-style: normal; color: var(--accent-press); }
+/* Écran de lancement : rien ne clignote si les données arrivent vite */
+.splash { text-align: center; animation: splash-in 0.3s 0.4s both; }
+.splash p { margin: 0; color: var(--ink-80); }
+@keyframes splash-in { from { opacity: 0; } }
 .auth-switch {
   background: none;
   border: none;

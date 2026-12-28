@@ -1,5 +1,5 @@
 import { update } from 'idb-keyval'
-import { supabase } from './supabase'
+import { storedSession, supabase } from './supabase'
 import { listOutbox, patchOutbox, pendingToFillup, type PendingFillup } from './outbox'
 import type { Fillup } from './types'
 
@@ -12,7 +12,9 @@ import type { Fillup } from './types'
  * supprimée. Ni l'une ni l'autre ne retient les saisies suivantes.
  */
 
-export const CACHE_FILLUPS = 'cache:fillups'
+/** Copie locale des données du serveur, propre à chaque compte */
+export const cacheKey = (name: 'vehicles' | 'fillups') =>
+  `cache:${name}:${storedSession()?.user.id}`
 export const BUCKET = 'pump-photos'
 
 const ROW_TIMEOUT = 30_000
@@ -163,7 +165,7 @@ export async function sendFillup(item: PendingFillup): Promise<string | null> {
 /** L'écran reste juste même si le rechargement qui suit l'envoi échoue */
 function rememberSent(item: PendingFillup, photo_path: string | null): Promise<void> {
   const { pending: _p, refused: _r, localPhoto: _l, ...row } = pendingToFillup(item)
-  return update<Fillup[]>(CACHE_FILLUPS, (rows = []) => [
+  return update<Fillup[]>(cacheKey('fillups'), (rows = []) => [
     ...(item.deleted ? [] : [{ ...row, photo_path }]),
     ...rows.filter((r) => r.id !== row.id),
   ]).catch(() => {}) // un simple confort d'affichage : le serveur est à jour

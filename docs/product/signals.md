@@ -18,6 +18,8 @@ Record observations before turning them into features. Keep evidence, interpreta
 
 | S8 | 2026-12-28 | Patrick, premier essai de la version `f1fc522` | Suppression d'une saisie sans réseau | « Impossible de supprimer hors ligne, j'ai une erreur ». Cause : une saisie déjà synchronisée ne se supprimait qu'avec du réseau | Corriger l'historique, même sans réseau | Toute suppression hors ligne d'une saisie déjà synchronisée | Message d'erreur, la saisie reste dans l'historique | Haute (verbatim, cause identifiée dans le code) | Corrigé — décision `2026-12-28-saisie-gardee-avant-envoi`, point 6 |
 
+| S9 | 2026-12-27 | Analyse complète de l'application (demandée par Patrick), scénarios rejoués sur une copie | Ouverture de l'application sans réseau après expiration de la session, ou avec un serveur lent | Sans réseau et session expirée : 26 s d'écran vide, puis une page de connexion inutilisable. Serveur répondant en 8 s : 8 s d'écran vide | Enregistrer ou consulter dès l'ouverture, même sans réseau | Réseau absent ou faible à la station | Application inutilisable tant que le réseau ne revient pas, ou attente sans explication | Haute (reproduit) ; fréquence réelle inconnue | Corrigé — décision `2026-12-28-ouverture-sans-reseau` |
+
 ## Review notes
 
 ### 2026-08-30
