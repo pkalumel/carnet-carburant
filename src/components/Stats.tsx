@@ -2,14 +2,19 @@ import { useMemo, useState } from 'react'
 import {
   Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts'
+import { carCost, sumCosts } from '../lib/cost'
+import { toDay, totalExpenses } from '../lib/expenses'
 import { consumptionSeries, monthlyCostsByVehicle, movingAverage, priceSeries, summarize } from '../lib/stats'
 import { fmtConso, fmtConsoElec, fmtEur, fmtKm, fmtPricePerKwh, fmtPricePerL } from '../lib/format'
 import { ACTIVE_DOT, AXIS, CURSOR, GRID, SERIES } from '../lib/chartTheme'
 import { Meter, Tip } from './chartKit'
-import type { Fillup, Vehicle } from '../lib/types'
+import CostCard from './CostCard'
+import type { Expense, Fillup, Purchase, Vehicle } from '../lib/types'
 
 interface Props {
   fillups: Fillup[]
+  expenses: Expense[]
+  purchases: Purchase[]
   vehicles: Vehicle[]
   vehicleFilter: string
 }
@@ -30,18 +35,44 @@ const SPARSE_NOTE = (
   <p className="chart-note">Encore quelques pleins et la courbe s’anime.</p>
 )
 
-export default function Stats({ fillups, vehicles, vehicleFilter }: Props) {
+export default function Stats({ fillups, expenses, purchases, vehicles, vehicleFilter }: Props) {
   const [period, setPeriod] = useState<Period>('12m')
 
-  const scoped = useMemo(() => {
-    if (period === 'all') return fillups
+  const since = useMemo(() => {
+    if (period === 'all') return null
     const cutoff = new Date()
     cutoff.setMonth(cutoff.getMonth() - (period === '3m' ? 3 : 12))
-    const iso = cutoff.toISOString()
-    return fillups.filter((f) => f.filled_at >= iso)
-  }, [fillups, period])
+    return cutoff
+  }, [period])
+  const scoped = useMemo(
+    () => (since ? fillups.filter((f) => f.filled_at >= since.toISOString()) : fillups),
+    [fillups, since],
+  )
+  const paid = useMemo(
+    () => (since ? expenses.filter((e) => e.spent_on >= toDay(since)) : expenses),
+    [expenses, since],
+  )
+
+  // Coût complet, véhicule par véhicule : une dépense étalée payée avant la
+  // période y compte aussi, d'où les listes entières
+  const cost = useMemo(
+    () =>
+      sumCosts(
+        vehicles.flatMap((v) => {
+          const mine = <T extends { vehicle_id: string }>(rows: T[]) => rows.filter((r) => r.vehicle_id === v.id)
+          return (
+            carCost(
+              { fillups: mine(fillups), expenses: mine(expenses), purchase: mine(purchases)[0] },
+              since,
+            ) ?? []
+          )
+        }),
+      ),
+    [vehicles, fillups, expenses, purchases, since],
+  )
 
   const summary = summarize(scoped)
+  const totalPaid = summary.totalSpent + totalExpenses(paid)
   const singleVehicle = vehicleFilter !== 'all'
   const vehicleColor = new Map(vehicles.map((v, i) => [v.id, SERIES[i % SERIES.length]]))
   const hasFuel = scoped.some((f) => !f.is_draft && f.energy === 'fuel')
@@ -49,7 +80,7 @@ export default function Stats({ fillups, vehicles, vehicleFilter }: Props) {
 
   const months = useMemo(
     () =>
-      monthlyCostsByVehicle(scoped).map((m) => ({
+      monthlyCostsByVehicle(scoped, paid).map((m) => ({
         ...m.totals,
         label: monthLabel(m.month),
         tip: [
@@ -60,7 +91,7 @@ export default function Stats({ fillups, vehicles, vehicleFilter }: Props) {
           ...(Object.keys(m.totals).length > 1 ? [`Total ${fmtEur(m.total)}`] : []),
         ].join('\n'),
       })),
-    [scoped, vehicles],
+    [scoped, paid, vehicles],
   )
 
   const conso = useMemo(() => {
@@ -98,7 +129,7 @@ export default function Stats({ fillups, vehicles, vehicleFilter }: Props) {
 
   const stackedVehicles = vehicles.filter((v) => months.some((m) => (m as Record<string, unknown>)[v.id]))
 
-  if (fillups.length === 0) {
+  if (fillups.length === 0 && expenses.length === 0) {
     return (
       <div className="card empty">
         <div className="empty-ico">
@@ -109,7 +140,7 @@ export default function Stats({ fillups, vehicles, vehicleFilter }: Props) {
           </svg>
         </div>
         <div className="empty-title">Pas encore de statistiques</div>
-        Elles apparaîtront après les premiers pleins enregistrés.
+        Elles apparaîtront après les premières saisies.
       </div>
     )
   }
@@ -129,6 +160,8 @@ export default function Stats({ fillups, vehicles, vehicleFilter }: Props) {
       </div>
 
       <div className="stats-grid">
+      {cost && <CostCard cost={cost} several={!singleVehicle && vehicles.length > 1} />}
+
       {singleVehicle && conso.length > 0 && (
         <section className="card">
           <h2>Consommation</h2>
@@ -155,12 +188,12 @@ export default function Stats({ fillups, vehicles, vehicleFilter }: Props) {
         <section className="card">
           <h2>Dépense par mois</h2>
           <div className="kpi-row">
-            <span className="kpi-val">{num(summary.totalSpent, 0)}</span>
-            <span className="kpi-sub">€ sur la période</span>
+            <span className="kpi-val">{num(totalPaid, 0)}</span>
+            <span className="kpi-sub">€ payés sur la période</span>
           </div>
           {months.length < 3 ? SPARSE_NOTE : (
           <ResponsiveContainer width="100%" height={200}>
-            <BarChart data={months} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
+            <BarChart data={months} margin={{ top: 8, right: 8, left: -6, bottom: 0 }}>
               <CartesianGrid stroke={GRID} vertical={false} />
               <XAxis dataKey="label" tick={{ fontSize: 11, fill: AXIS }} tickLine={false} axisLine={{ stroke: GRID }} />
               <YAxis tick={{ fontSize: 11, fill: AXIS }} tickLine={false} axisLine={false} width={44} />
@@ -217,7 +250,7 @@ export default function Stats({ fillups, vehicles, vehicleFilter }: Props) {
         <h2>En résumé</h2>
         <div className="meter-lead-row">
           <div className="meter-big lead">
-            {num(summary.totalSpent, 2)}
+            {num(totalPaid, 2)}
             <span className="meter-unit">€</span>
           </div>
           <div className="meter-label">Total dépensé</div>
@@ -230,7 +263,7 @@ export default function Stats({ fillups, vehicles, vehicleFilter }: Props) {
             <Meter value={num(summary.avgConsoElec, 1)} unit="kWh/100" label={hasFuel ? 'Conso élec' : 'Conso moyenne'} />
           )}
           {summary.costPerKm != null && (
-            <Meter value={num(summary.costPerKm * 100, 1)} unit="c€/km" label="Coût au km" />
+            <Meter value={num(summary.costPerKm * 100, 1)} unit="c€/km" label="Énergie au km" />
           )}
           {summary.avgPricePerLiter != null && (
             <Meter value={num(summary.avgPricePerLiter, 3)} unit="€/L" label={hasElec ? 'Prix du litre' : 'Prix moyen'} />
@@ -286,6 +319,7 @@ export default function Stats({ fillups, vehicles, vehicleFilter }: Props) {
           <h2>Par véhicule</h2>
           {vehicles.map((v) => {
             const s = summarize(scoped.filter((f) => f.vehicle_id === v.id))
+            const others = paid.filter((e) => e.vehicle_id === v.id)
             const consoTxt =
               [
                 s.avgConso != null ? fmtConso(s.avgConso) : null,
@@ -301,9 +335,16 @@ export default function Stats({ fillups, vehicles, vehicleFilter }: Props) {
                     {v.name}
                   </div>
                   <div className="sub">
-                    {s.count === 0
-                      ? 'aucun plein sur la période'
-                      : `${s.count} pleins · ${fmtEur(s.totalSpent)} · ${consoTxt}`}
+                    {s.count + others.length === 0
+                      ? 'aucune saisie sur la période'
+                      : [
+                          s.count > 0 && `${s.count} plein${s.count > 1 ? 's' : ''}`,
+                          others.length > 0 && `${others.length} dépense${others.length > 1 ? 's' : ''}`,
+                          fmtEur(s.totalSpent + totalExpenses(others)),
+                          consoTxt,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
                   </div>
                 </div>
               </div>

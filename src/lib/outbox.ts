@@ -1,10 +1,8 @@
 import { get, update } from 'idb-keyval'
-import type { Fillup, FillupInput } from './types'
+import type { Expense, ExpenseInput, Fillup, FillupInput } from './types'
 
-/** Saisie gardée sur le téléphone jusqu'à ce que le serveur la confirme */
-export interface PendingFillup {
+interface PendingState {
   localId: string
-  input: FillupInput
   photo: Blob | null
   /** suppression d'une ligne déjà sur le serveur : sa photo, à effacer aussi */
   photoPath?: string | null
@@ -18,16 +16,23 @@ export interface PendingFillup {
   refused?: string
 }
 
+/** Sans `table` : un plein, comme dans les files d'avant les autres dépenses */
+export type PendingFillup = PendingState & { table?: undefined; input: FillupInput }
+export type PendingExpense = PendingState & { table: 'expenses'; input: ExpenseInput }
+
+/** Saisie gardée sur le téléphone jusqu'à ce que le serveur la confirme */
+export type PendingEntry = PendingFillup | PendingExpense
+
 const KEY = 'outbox:fillups'
 
-export async function listOutbox(): Promise<PendingFillup[]> {
-  return (await get<PendingFillup[]>(KEY)) ?? []
+export async function listOutbox(): Promise<PendingEntry[]> {
+  return (await get<PendingEntry[]>(KEY)) ?? []
 }
 
 // `update` lit et écrit dans une même transaction : une saisie ajoutée
 // pendant qu'un envoi se termine ne peut pas être écrasée.
-export async function addToOutbox(item: PendingFillup): Promise<void> {
-  await update<PendingFillup[]>(KEY, (items = []) => [...items, item])
+export async function addToOutbox(item: PendingEntry): Promise<void> {
+  await update<PendingEntry[]>(KEY, (items = []) => [...items, item])
 }
 
 /**
@@ -37,11 +42,11 @@ export async function addToOutbox(item: PendingFillup): Promise<void> {
  */
 export async function patchOutbox(
   localId: string,
-  change: (item: PendingFillup) => PendingFillup | null,
-  missing?: PendingFillup,
-): Promise<PendingFillup | null> {
-  let before: PendingFillup | null = null
-  await update<PendingFillup[]>(KEY, (items = []) => {
+  change: (item: PendingEntry) => PendingEntry | null,
+  missing?: PendingEntry,
+): Promise<PendingEntry | null> {
+  let before: PendingEntry | null = null
+  await update<PendingEntry[]>(KEY, (items = []) => {
     const next = items.flatMap((item) => {
       if (item.localId !== localId) return [item]
       before = item
@@ -71,6 +76,20 @@ export function pendingToFillup(p: PendingFillup): Fillup {
     localPhoto: p.photo,
     created_by: null, // renseigné par le serveur à la synchronisation
     created_at: input.filled_at,
+    pending: true,
+    refused: p.refused,
+  }
+}
+
+/** La dépense en attente, telle que l'affichent l'accueil et l'historique */
+export function pendingToExpense(p: PendingExpense): Expense {
+  return {
+    id: p.localId,
+    ...p.input,
+    photo_path: null,
+    localPhoto: p.photo,
+    created_by: null, // renseigné par le serveur à la synchronisation
+    created_at: `${p.input.spent_on}T12:00:00Z`,
     pending: true,
     refused: p.refused,
   }

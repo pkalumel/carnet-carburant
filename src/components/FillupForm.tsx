@@ -6,8 +6,9 @@ import { captureLocation, reverseGeocode, type GeoPoint } from '../lib/geo'
 import type { SaveStatus } from '../lib/sync'
 import { energiesFor, type Energy, type Fillup, type Vehicle } from '../lib/types'
 import { EntryFields, PctFieldsOptional, useEntryState } from './EntryFields'
+import KindPicker from './KindPicker'
 import { LAST_VEHICLE_KEY } from './QuickCapture'
-import { AttachIcon, BoltIcon, PinIcon, PumpIcon, SaveIcon, XIcon } from './icons'
+import { AttachIcon, PinIcon, SaveIcon, XIcon } from './icons'
 
 interface Props {
   vehicles: Vehicle[]
@@ -18,6 +19,8 @@ interface Props {
   userEmail: string | null
   onClose: () => void
   onSaved: (saved: { id: string; status: SaveStatus }, draft: boolean) => void
+  /** passer à la saisie d'une autre dépense, pour le véhicule choisi */
+  onExpense: (vehicleId: string) => void
   showToast: (msg: string, kind?: 'ok' | 'err') => void
 }
 
@@ -61,7 +64,7 @@ function pickVehicle(
   return candidates[0] ?? ''
 }
 
-export default function FillupForm({ vehicles, fillups, defaultVehicleId, defaultEnergy, userEmail, onClose, onSaved, showToast }: Props) {
+export default function FillupForm({ vehicles, fillups, defaultVehicleId, defaultEnergy, userEmail, onClose, onSaved, onExpense, showToast }: Props) {
   const [vehicleId, setVehicleId] = useState(() => pickVehicle(vehicles, defaultVehicleId, defaultEnergy))
 
   // Ouverture au démarrage (raccourci ?action=…) : le formulaire est monté
@@ -208,27 +211,11 @@ export default function FillupForm({ vehicles, fillups, defaultVehicleId, defaul
             </div>
           </div>
         )}
-        {energies.length > 1 && (
-          <div className="field">
-            <span className="lbl">Énergie</span>
-            <div className="chips">
-              <button
-                type="button"
-                className={energy === 'fuel' ? 'chip active' : 'chip'}
-                onClick={() => setEnergyChoice('fuel')}
-              >
-                <PumpIcon size={16} /> Carburant
-              </button>
-              <button
-                type="button"
-                className={energy === 'electric' ? 'chip active' : 'chip'}
-                onClick={() => setEnergyChoice('electric')}
-              >
-                <BoltIcon size={16} /> Recharge
-              </button>
-            </div>
-          </div>
-        )}
+        <KindPicker
+          energies={energies}
+          value={energy}
+          onChange={(k) => (k === 'expense' ? onExpense(vehicleId) : setEnergyChoice(k))}
+        />
 
         <EntryFields state={entry} />
 

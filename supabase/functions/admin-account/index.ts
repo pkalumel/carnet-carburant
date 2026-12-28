@@ -52,14 +52,17 @@ Deno.serve(async (req) => {
   try {
     if (action === 'delete') {
       // Le storage ne cascade pas : purger les photos avant deleteUser
-      // (ensuite vehicles -> fillups tombent par FK on delete cascade).
-      const { data: rows, error } = await admin
-        .from('fillups')
-        .select('photo_path, vehicles!inner(user_id)')
-        .eq('vehicles.user_id', target)
-        .not('photo_path', 'is', null)
-      if (error) throw new Error(error.message)
-      const paths = (rows ?? []).map((r) => r.photo_path as string)
+      // (ensuite vehicles -> fillups et expenses tombent par FK on delete cascade).
+      const paths: string[] = []
+      for (const table of ['fillups', 'expenses']) {
+        const { data: rows, error } = await admin
+          .from(table)
+          .select('photo_path, vehicles!inner(user_id)')
+          .eq('vehicles.user_id', target)
+          .not('photo_path', 'is', null)
+        if (error) throw new Error(error.message)
+        paths.push(...(rows ?? []).map((r) => r.photo_path as string))
+      }
       for (let i = 0; i < paths.length; i += 100) {
         const { error: rmErr } = await admin.storage
           .from('pump-photos')

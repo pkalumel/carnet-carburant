@@ -419,7 +419,7 @@ label.field span.lbl, div.field span.lbl {
   color: var(--ink-64);
   margin-bottom: 8px;
 }
-input[type="text"], input[type="number"], input[type="email"],
+input[type="text"], input[type="number"], input[type="email"], input[type="date"],
 input[type="password"], input[type="datetime-local"], textarea, select.input {
   width: 100%;
   border: 1.5px solid var(--line);
@@ -438,11 +438,16 @@ input[inputmode="decimal"], input[inputmode="numeric"], input[type="number"] {
 }
 /* iOS Safari centre la valeur des champs date/heure et leur donne une
    hauteur propre : on réaligne à gauche et on égalise avec les autres champs */
-input[type="datetime-local"] {
+input[type="datetime-local"], input[type="date"] {
   -webkit-appearance: none;
   appearance: none;
   min-height: 56px;
   text-align: left;
+}
+/* Au téléphone, toucher le champ ouvre le calendrier : l'icône masquait l'année */
+@media (max-width: 600px) {
+  input[type="date"]::-webkit-calendar-picker-indicator { display: none; }
+  .vehicle-editor input[type="date"] { padding-left: 8px; padding-right: 8px; }
 }
 input::-webkit-date-and-time-value {
   text-align: left;
@@ -478,7 +483,16 @@ input:focus-visible, textarea:focus-visible, select.input:focus-visible {
   border-radius: var(--radius-sm);
   background: var(--field);
 }
-.vehicle-editor input[type="text"] { background: var(--surface); }
+.vehicle-editor input[type="text"], .vehicle-editor input[type="date"] { background: var(--surface); }
+
+.purchase {
+  border: none;
+  border-top: 1px solid var(--line);
+  margin: 4px 0 16px;
+  padding: 16px 0 0;
+  min-width: 0;
+}
+.purchase legend { padding: 0 8px 0 0; font-size: 14px; font-weight: 700; }
 
 /* Erreurs et aides inline sous les champs */
 input.error { border-color: var(--danger); }
@@ -503,6 +517,14 @@ input.error { border-color: var(--danger); }
   color: var(--ink-80);
   font-variant-numeric: tabular-nums;
   margin: -4px 0 4px;
+}
+
+.btn-attach {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
 }
 
 /* Bascule « Plus de détails » du formulaire */
@@ -751,6 +773,11 @@ nav.tabs .inner > button:not(.tab-plus):active,
   background: var(--ok-soft);
   color: var(--ok);
 }
+/* Autres dépenses : neutre, ni carburant ni recharge */
+.fillup-item .thumb.ph.other {
+  background: var(--ink-08);
+  color: var(--ink-80);
+}
 .fillup-item .body { flex: 1; min-width: 0; }
 .fillup-item .date {
   font-size: 11.5px;
@@ -817,6 +844,54 @@ nav.tabs .inner > button:not(.tab-plus):active,
 
 /* Filtres rapides d'énergie de l'historique */
 .history-filter { margin-bottom: 4px; }
+
+/* Coût de la voiture : une barre par poste, le montant fait foi */
+.cost-period {
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--ink-64);
+}
+.cost-shares {
+  list-style: none;
+  margin: 20px 0 4px;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+.cost-shares li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 5px 12px;
+  align-items: baseline;
+  font-size: 14px;
+}
+.cost-name { color: var(--ink-80); }
+.cost-amount {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  text-align: right;
+}
+.cost-pct {
+  display: inline-block;
+  min-width: 46px;
+  font-weight: 600;
+  font-size: 12.5px;
+  color: var(--ink-64);
+}
+.cost-track {
+  grid-column: 1 / -1;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--ink-08);
+  overflow: hidden;
+}
+.cost-track > span {
+  display: block;
+  height: 100%;
+  border-radius: 0 4px 4px 0;
+  background: var(--chart-s1);
+}
 
 /* Note affichée à la place d'un graphe trop épars (< 3 points) */
 .chart-note {

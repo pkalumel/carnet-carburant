@@ -1,13 +1,13 @@
 import { del as idbDel, get as idbGet, set as idbSet } from 'idb-keyval'
 import { storedSession, supabase } from './supabase'
 import {
-  addToOutbox, listOutbox, patchOutbox, pendingToFillup, type PendingFillup,
+  addToOutbox, listOutbox, patchOutbox, pendingToExpense, pendingToFillup, type PendingEntry,
 } from './outbox'
 import {
-  BUCKET, cacheKey, deleteRow, flushOutbox, notifyChange, photoPathOf, sendFillup, sendNow,
-  ServerError, updateRow, uploadPhoto, type SaveStatus,
+  BUCKET, cacheKey, deleteRow, flushOutbox, notifyChange, photoPathOf, sendEntry, sendNow,
+  ServerError, updateRow, uploadPhoto, type CacheName, type EntryTable, type SaveStatus,
 } from './sync'
-import type { Fillup, FillupInput, Vehicle } from './types'
+import type { Expense, ExpenseInput, Fillup, FillupInput, Purchase, Vehicle } from './types'
 
 /** Copies d'avant la séparation par compte : reprises par le compte connecté, puis effacées */
 async function adoptOldCopies() {
@@ -28,7 +28,7 @@ const cached = async <T>(key: string) => {
 
 /** Lit le serveur, sinon la copie du téléphone ; null si aucun des deux ne sait */
 async function load<T>(
-  name: 'vehicles' | 'fillups',
+  name: CacheName,
   read: () => PromiseLike<{ data: unknown; error: unknown }>,
 ): Promise<T[] | null> {
   const key = cacheKey(name) // avant la requête : le compte peut changer pendant
@@ -93,14 +93,31 @@ export async function deleteVehicle(id: string): Promise<void> {
   if (error) throw new Error(`Suppression impossible : ${error.message}`)
 }
 
+/** Achats connus de ce compte : le serveur ne les montre qu'au propriétaire */
+export const loadPurchases = async () =>
+  (await load<Purchase>('purchases', () =>
+    supabase.from('vehicle_purchases').select('*').order('bought_on'),
+  )) ?? []
+
+export const loadLocalPurchases = async () => (await cached<Purchase>(cacheKey('purchases'))) ?? []
+
+/** Enregistre l'achat d'un véhicule ; null l'efface */
+export async function savePurchase(vehicleId: string, purchase: Purchase | null): Promise<void> {
+  const table = supabase.from('vehicle_purchases')
+  const { error } = purchase
+    ? await table.upsert(purchase)
+    : await table.delete().eq('vehicle_id', vehicleId)
+  if (error) throw new Error(`Prix d’achat non enregistré : ${error.message}`)
+}
+
 // ------------------------------------------------------------
-// Pleins
+// Pleins et autres dépenses
 // ------------------------------------------------------------
 
 /** Saisies en attente et lignes connues, du plus récent au plus ancien */
-function mergePending(outbox: PendingFillup[], rows: Fillup[]): Fillup[] {
+function mergePending(outbox: PendingEntry[], rows: Fillup[]): Fillup[] {
   const local = new Set(outbox.map((i) => i.localId))
-  const pending = outbox.filter((i) => !i.deleted).map(pendingToFillup)
+  const pending = outbox.flatMap((i) => (i.deleted || i.table ? [] : [pendingToFillup(i)]))
   return [...pending, ...rows.filter((r) => !local.has(r.id))]
     .map((f) => ({
       // lignes du cache ou du serveur d'avant les migrations
@@ -129,26 +146,49 @@ export async function loadFillups(): Promise<Fillup[]> {
   return mergePending(outbox, rows ?? [])
 }
 
+function mergeExpenses(outbox: PendingEntry[], rows: Expense[]): Expense[] {
+  const local = new Set(outbox.map((i) => i.localId))
+  const pending = outbox.flatMap((i) => (i.deleted || !i.table ? [] : [pendingToExpense(i)]))
+  return [...pending, ...rows.filter((r) => !local.has(r.id))].sort(
+    (a, b) => b.spent_on.localeCompare(a.spent_on) || b.created_at.localeCompare(a.created_at),
+  )
+}
+
+export async function loadLocalExpenses(): Promise<Expense[]> {
+  return mergeExpenses(await listOutbox(), (await cached<Expense>(cacheKey('expenses'))) ?? [])
+}
+
+/** Toutes les dépenses hors pleins, mêmes règles que loadFillups */
+export async function loadExpenses(): Promise<Expense[]> {
+  const outbox = await listOutbox()
+  const rows = await load<Expense>('expenses', () =>
+    supabase.from('expenses').select('*').order('spent_on', { ascending: false }),
+  )
+  return mergeExpenses(outbox, rows ?? [])
+}
+
 /**
  * Enregistre une saisie : sur le téléphone d'abord, vers le serveur ensuite.
  * Fermer l'application pendant l'envoi ne perd donc rien. Rejette seulement si
  * ni le téléphone ni le serveur n'ont pu la garder.
  */
-export async function saveFillup(
-  input: FillupInput,
-  photo: Blob | null,
-): Promise<{ id: string; status: SaveStatus }> {
-  const item = { localId: crypto.randomUUID(), input, photo }
+async function saveEntry(item: PendingEntry): Promise<{ id: string; status: SaveStatus }> {
   try {
     await addToOutbox(item)
   } catch {
     // stockage du téléphone plein ou bloqué : il ne reste que l'envoi direct
-    await sendFillup(item)
+    await sendEntry(item)
     notifyChange()
     return { id: item.localId, status: 'synced' }
   }
   return { id: item.localId, status: await sendNow(item.localId) }
 }
+
+export const saveFillup = (input: FillupInput, photo: Blob | null) =>
+  saveEntry({ localId: crypto.randomUUID(), input, photo })
+
+export const saveExpense = (input: ExpenseInput, photo: Blob | null) =>
+  saveEntry({ localId: crypto.randomUUID(), table: 'expenses', input, photo })
 
 const failure = (what: string, err: unknown) =>
   new Error(
@@ -157,45 +197,57 @@ const failure = (what: string, err: unknown) =>
       : `${what} : ${(err as Error).message}`,
   )
 
-export async function updateFillup(
+async function updateEntry(
+  table: EntryTable,
   id: string,
-  patch: Partial<FillupInput>,
+  patch: Partial<FillupInput> | Partial<ExpenseInput>,
   newPhoto: Blob | null,
 ): Promise<SaveStatus> {
-  const pending = await patchOutbox(id, (i) => ({
-    ...i,
-    input: { ...i.input, ...patch },
-    photo: newPhoto ?? i.photo,
-    rev: (i.rev ?? 0) + 1,
-    refused: undefined,
-  }))
+  const pending = await patchOutbox(
+    id,
+    (i) =>
+      ({
+        ...i,
+        input: { ...i.input, ...patch },
+        photo: newPhoto ?? i.photo,
+        rev: (i.rev ?? 0) + 1,
+        refused: undefined,
+      }) as PendingEntry,
+  )
   if (pending) return sendNow(id)
   try {
-    const photo_path = newPhoto && (await uploadPhoto(id, newPhoto))
-    await updateRow(id, { ...patch, ...(photo_path && { photo_path }) })
+    const photo_path = newPhoto && (await uploadPhoto(table, id, newPhoto))
+    await updateRow(table, id, { ...patch, ...(photo_path && { photo_path }) })
   } catch (err) {
     throw failure('Modification impossible', err)
   }
   return 'synced'
 }
 
+export const updateFillup = (id: string, patch: Partial<FillupInput>, newPhoto: Blob | null) =>
+  updateEntry('fillups', id, patch, newPhoto)
+
+export const updateExpense = (id: string, patch: Partial<ExpenseInput>, newPhoto: Blob | null) =>
+  updateEntry('expenses', id, patch, newPhoto)
+
 /**
  * Supprime une saisie, en attente ou déjà sur le serveur. La demande est gardée
  * sur le téléphone avant l'envoi : elle fonctionne donc aussi sans réseau.
  */
-export async function deleteFillup(f: Fillup): Promise<void> {
+async function deleteEntry(table: EntryTable, f: Fillup | Expense): Promise<void> {
   const { localPhoto, ...input } = f
-  const photoPath = f.photo_path ?? (localPhoto ? photoPathOf(f.id, localPhoto) : null)
+  const photoPath = f.photo_path ?? (localPhoto ? photoPathOf(table, f.id, localPhoto) : null)
   try {
     // Un envoi a pu partir : on garde la trace de la suppression pour l'effacer
     // aussi du serveur. Jamais envoyée, la saisie sort simplement de la file.
     await patchOutbox(f.id, (i) => (i.attempted ? { ...i, deleted: true } : null), {
-      localId: f.id, input, photo: null, photoPath, attempted: true, deleted: true,
-    })
+      localId: f.id, ...(table === 'expenses' && { table }), input, photo: null, photoPath,
+      attempted: true, deleted: true,
+    } as PendingEntry)
   } catch {
     // stockage du téléphone plein ou bloqué : il ne reste que l'envoi direct
     try {
-      await deleteRow(f.id, photoPath)
+      await deleteRow(table, f.id, photoPath)
     } catch (err) {
       throw failure('Suppression impossible', err)
     }
@@ -203,6 +255,9 @@ export async function deleteFillup(f: Fillup): Promise<void> {
   }
   void flushOutbox()
 }
+
+export const deleteFillup = (f: Fillup) => deleteEntry('fillups', f)
+export const deleteExpense = (e: Expense) => deleteEntry('expenses', e)
 
 // ------------------------------------------------------------
 // Photos (URLs signées, mises en cache en mémoire)

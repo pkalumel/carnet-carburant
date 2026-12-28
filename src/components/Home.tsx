@@ -1,11 +1,12 @@
 import { useMemo } from 'react'
+import { categoryLabel, dayToDate, totalExpenses } from '../lib/expenses'
 import { summarize } from '../lib/stats'
 import {
-  fmtDateTime, fmtEur, fmtKwh, fmtLiters, fmtPricePerKwh, fmtPricePerL,
+  fmtDate, fmtDateTime, fmtEur, fmtKwh, fmtLiters, fmtPricePerKwh, fmtPricePerL,
 } from '../lib/format'
 import { energiesFor } from '../lib/types'
 import type { SaveStatus } from '../lib/sync'
-import type { Fillup, Vehicle } from '../lib/types'
+import type { Expense, Fillup, Vehicle } from '../lib/types'
 import { usePhoto } from '../lib/usePhoto'
 import AnimatedNumber from './AnimatedNumber'
 import QuickCapture from './QuickCapture'
@@ -16,6 +17,8 @@ interface Props {
   vehicles: Vehicle[]
   /** Pleins filtrés par le chip véhicule : ce que l'accueil résume */
   fillups: Fillup[]
+  /** Autres dépenses, filtrées de même */
+  expenses: Expense[]
   vehicleFilter: string
   userEmail: string | null
   showToast: (msg: string, kind?: 'ok' | 'err') => void
@@ -42,13 +45,13 @@ function DraftThumb({ fillup }: { fillup: Fillup }) {
 }
 
 export default function Home({
-  vehicles, fillups, vehicleFilter, userEmail, showToast, onSaved, onLocated, onOpenHistory, onOpenDraft,
+  vehicles, fillups, expenses, vehicleFilter, userEmail, showToast, onSaved, onLocated, onOpenHistory, onOpenDraft,
 }: Props) {
   const real = useMemo(() => fillups.filter((f) => !f.is_draft), [fillups])
   const drafts = useMemo(() => fillups.filter((f) => f.is_draft), [fillups])
 
   // Dépense du mois en cours + delta vs mois précédent (dates locales)
-  const { monthCost, monthFuel, monthElec, monthName, prevCost, prevName } = useMemo(() => {
+  const { monthCost, monthFuel, monthElec, monthOther, monthName, prevCost, prevName } = useMemo(() => {
     const now = new Date()
     const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1)
     let cost = 0
@@ -65,15 +68,27 @@ export default function Home({
         pCost += f.total_price ?? 0
       }
     }
+    // Montants payés ce mois-ci : l'étalement ne concerne que le coût de la voiture
+    const paidIn = (m: Date) =>
+      totalExpenses(
+        expenses.filter((e) => {
+          const d = dayToDate(e.spent_on)
+          return d.getFullYear() === m.getFullYear() && d.getMonth() === m.getMonth()
+        }),
+      )
+    const other = paidIn(now)
+    cost += other
+    pCost += paidIn(prev)
     return {
       monthCost: cost,
+      monthOther: other,
       monthFuel: fuel,
       monthElec: elec,
       monthName: now.toLocaleDateString('fr-FR', { month: 'long' }),
       prevCost: pCost,
       prevName: prev.toLocaleDateString('fr-FR', { month: 'long' }),
     }
-  }, [real])
+  }, [real, expenses])
 
   const deltaPct = prevCost > 0 ? ((monthCost - prevCost) / prevCost) * 100 : null
 
@@ -111,7 +126,13 @@ export default function Home({
     last?.price_per_liter != null && avg6 != null ? (last.price_per_liter - avg6) * 100 : null
 
   const vehicleName = (id: string) => vehicles.find((v) => v.id === id)?.name ?? '—'
-  const recent = real.slice(0, 3)
+  // Dernières saisies, tous types confondus
+  const recent = [
+    ...real.slice(0, 3).map((f) => ({ id: f.id, at: new Date(f.filled_at).getTime(), f, e: null })),
+    ...expenses.slice(0, 3).map((e) => ({ id: e.id, at: dayToDate(e.spent_on).getTime(), f: null, e })),
+  ]
+    .sort((a, b) => b.at - a.at)
+    .slice(0, 3)
 
   return (
     <>
@@ -138,6 +159,7 @@ export default function Home({
           {showElec && (
             <Meter value={String(monthElec)} label={monthElec > 1 ? 'Recharges ce mois' : 'Recharge ce mois'} />
           )}
+          {monthOther > 0 && <Meter value={num(monthOther, 0)} unit="€" label="Autres dépenses" />}
         </div>
         <div className="meter-row">
           {summary.avgConso != null && (
@@ -147,7 +169,7 @@ export default function Home({
             <Meter value={num(summary.avgConsoElec, 1)} unit="kWh/100" label="Conso moyenne" />
           )}
           {summary.costPerKm != null && (
-            <Meter value={num(summary.costPerKm * 100, 1)} unit="c€/km" label="Coût au km" />
+            <Meter value={num(summary.costPerKm * 100, 1)} unit="c€/km" label="Énergie au km" />
           )}
           {summary.avgConso == null && summary.avgConsoElec == null && summary.costPerKm == null && (
             <span className="meter-encourage">
@@ -194,8 +216,8 @@ export default function Home({
 
       {recent.length > 0 ? (
         <section className="card">
-          <h2>Derniers pleins</h2>
-          {recent.map((f) => (
+          <h2>Dernières saisies</h2>
+          {recent.map(({ f, e }) => f ? (
             <div key={f.id} className="fillup-item">
               <div className="body">
                 <div className="date">
@@ -212,6 +234,17 @@ export default function Home({
                       {trendCts > 0 ? '▲' : '▼'} {num(Math.abs(trendCts), 1)} cts vs ta moyenne 6 mois
                     </span>
                   )}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div key={e.id} className="fillup-item">
+              <div className="body">
+                <div className="date">
+                  {fmtDate(dayToDate(e.spent_on).toISOString())} · {vehicleName(e.vehicle_id)}
+                </div>
+                <div className="sub">
+                  {categoryLabel(e.category)} · {fmtEur(e.amount)}
                 </div>
               </div>
             </div>

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { FillupInput } from './types'
+import type { ExpenseInput, FillupInput } from './types'
 
 // Téléphone (IndexedDB) et serveur (Supabase) simulés en mémoire
 const phone = vi.hoisted(() => ({ store: new Map<string, unknown>(), full: false }))
@@ -21,6 +21,8 @@ const refuse = (code: string, status: number, message = 'refus'): Reply => ({ er
 const server = vi.hoisted(() => ({
   rows: new Map<string, Record<string, unknown>>(),
   inserts: [] as string[],
+  /** table visée par chaque insertion */
+  tables: [] as string[],
   /** réponse imposée à une insertion ; undefined = comportement normal */
   onInsert: (_row: Record<string, unknown>): unknown => undefined,
   /** réponse imposée à une suppression */
@@ -52,10 +54,11 @@ vi.mock('./supabase', () => {
           remove: async (paths: string[]) => (server.removedPhotos.push(...paths), { error: null }),
         }),
       },
-      from: () => ({
+      from: (table: string) => ({
         insert: (row: Row) =>
           query(async () => {
             server.inserts.push(row.id)
+            server.tables.push(table)
             const imposed = await server.onInsert(row)
             if (imposed) return imposed
             if (server.rows.has(row.id)) return { error: { code: '23505', message: 'duplicate' }, status: 409 }
@@ -88,9 +91,10 @@ vi.mock('./supabase', () => {
 })
 
 import {
-  deleteFillup, loadFillups, loadLocalFillups, loadLocalVehicles, loadVehicles, saveFillup, updateFillup,
+  deleteExpense, deleteFillup, loadFillups, loadLocalExpenses, loadLocalFillups, loadLocalVehicles,
+  loadVehicles, saveExpense, saveFillup, updateExpense, updateFillup,
 } from './db'
-import { listOutbox, pendingToFillup } from './outbox'
+import { listOutbox, pendingToFillup, type PendingFillup } from './outbox'
 import { flushOutbox } from './sync'
 
 const plein = (o: Partial<FillupInput> = {}): FillupInput => ({
@@ -106,6 +110,7 @@ beforeEach(() => {
   phone.full = false
   server.rows.clear()
   server.inserts = []
+  server.tables = []
   server.onInsert = () => undefined
   server.onDelete = () => undefined
   server.removedPhotos = []
@@ -196,7 +201,7 @@ describe('une saisie refusée ne bloque pas les autres', () => {
     expect((await saveFillup(plein(), null)).status).toBe('synced')
     const [item] = await listOutbox()
     expect(item.localId).toBe(bad.id)
-    expect(pendingToFillup(item).refused).toMatch('trop grand')
+    expect(pendingToFillup(item as PendingFillup).refused).toMatch('trop grand')
   })
 
   it('repart une fois corrigée', async () => {
@@ -208,7 +213,7 @@ describe('une saisie refusée ne bloque pas les autres', () => {
 
   it('peut être supprimée', async () => {
     const { id } = await saveFillup(plein({ liters: 400_000 }), null)
-    await deleteFillup(pendingToFillup((await listOutbox())[0]))
+    await deleteFillup(pendingToFillup((await listOutbox())[0] as PendingFillup))
     await flushOutbox()
     expect(await listOutbox()).toEqual([])
     expect(server.rows.has(id)).toBe(false)
@@ -259,7 +264,7 @@ describe('corriger ou supprimer pendant l’envoi', () => {
   })
 
   it('la suppression efface aussi la ligne déjà arrivée', async () => {
-    const id = await during(async () => deleteFillup(pendingToFillup((await listOutbox())[0])))
+    const id = await during(async () => deleteFillup(pendingToFillup((await listOutbox())[0] as PendingFillup)))
     expect(server.rows.has(id)).toBe(false)
     expect(await listOutbox()).toEqual([])
   })
@@ -391,5 +396,52 @@ describe('valeurs envoyées', () => {
         ? refuse('PGRST204', 400, "Could not find the 'liters_estimated' column")
         : undefined
     expect((await saveFillup(plein(), null)).status).toBe('synced')
+  })
+})
+
+describe('une dépense suit les mêmes règles qu’un plein', () => {
+  const pneus = (o: Partial<ExpenseInput> = {}): ExpenseInput => ({
+    vehicle_id: 'V', spent_on: '2026-12-01', category: 'tires', amount: 480, spread_months: null,
+    odometer_km: null, notes: null, created_by_email: null, ...o,
+  })
+
+  it('part vers sa propre table, avec sa facture, sans se mêler aux pleins', async () => {
+    const { id, status } = await saveExpense(pneus(), photo())
+    expect(status).toBe('synced')
+    expect(server.tables).toEqual(['expenses'])
+    expect(server.rows.get(id)).toMatchObject({ amount: 480, photo_path: `expense/${id}.webp` })
+    expect((await loadLocalExpenses()).map((e) => e.id)).toEqual([id])
+    expect(await loadLocalFillups()).toEqual([])
+  })
+
+  it('attend sur le téléphone sans réseau, se corrige, puis part avec les pleins', async () => {
+    vi.stubGlobal('navigator', { onLine: false })
+    const { id, status } = await saveExpense(pneus(), null)
+    const plein1 = await saveFillup(plein(), null)
+    expect(status).toBe('queued')
+    expect(await updateExpense(id, { amount: 500 }, null)).toBe('queued')
+    expect(await loadLocalExpenses()).toMatchObject([{ id, amount: 500, pending: true }])
+    expect(await loadLocalFillups()).toMatchObject([{ id: plein1.id }])
+    vi.stubGlobal('navigator', { onLine: true })
+    expect(await flushOutbox()).toBe(2)
+    expect(server.tables).toEqual(['expenses', 'fillups'])
+    expect(server.rows.get(id)?.amount).toBe(500)
+  })
+
+  it('refusée, elle reste avec un motif lisible', async () => {
+    server.onInsert = () => refuse('23514', 400, 'violates check constraint "expenses_amount_check"')
+    expect((await saveExpense(pneus({ amount: 0 }), null)).status).toBe('refused')
+    expect((await loadLocalExpenses())[0].refused).toBe('Le montant doit être supérieur à 0.')
+  })
+
+  it('se supprime sans réseau, ligne et facture comprises', async () => {
+    const { id } = await saveExpense(pneus(), photo())
+    vi.stubGlobal('navigator', { onLine: false })
+    await deleteExpense((await loadLocalExpenses())[0])
+    expect(await loadLocalExpenses()).toEqual([])
+    vi.stubGlobal('navigator', { onLine: true })
+    await flushOutbox()
+    expect(server.rows.has(id)).toBe(false)
+    expect(server.removedPhotos).toEqual([`expense/${id}.webp`])
   })
 })

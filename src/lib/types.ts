@@ -89,3 +89,43 @@ export interface FillupInput {
   place: string | null
   created_by_email: string | null
 }
+
+// ------------------------------------------------------------
+// Autres dépenses du véhicule
+// ------------------------------------------------------------
+
+export type ExpenseCategory =
+  | 'maintenance' | 'tires' | 'repair' | 'insurance' | 'tax' | 'inspection' | 'parking' | 'other'
+
+export interface ExpenseInput {
+  vehicle_id: string
+  /** jour du paiement, « 2026-12-28 » */
+  spent_on: string
+  category: ExpenseCategory
+  amount: number
+  /** mois couverts à partir du paiement ; null = dépense ponctuelle */
+  spread_months: number | null
+  odometer_km: number | null
+  notes: string | null
+  created_by_email: string | null
+}
+
+export interface Expense extends ExpenseInput {
+  id: string
+  photo_path: string | null
+  created_by: string | null
+  created_at: string
+  /** mêmes états d'envoi qu'un plein */
+  pending?: boolean
+  refused?: string
+  localPhoto?: Blob | null
+}
+
+/** Achat et revente estimée, visibles du seul propriétaire */
+export interface Purchase {
+  vehicle_id: string
+  price: number
+  bought_on: string
+  resale_value: number
+  resale_on: string
+}

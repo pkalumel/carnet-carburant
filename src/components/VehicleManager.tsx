@@ -1,13 +1,15 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { addVehicle, deleteVehicle, updateVehicle } from '../lib/db'
-import { parseDecimal } from '../lib/format'
-import { energiesFor, type Fillup, type Vehicle } from '../lib/types'
+import { addVehicle, deleteVehicle, savePurchase, updateVehicle } from '../lib/db'
+import { fmtEur, parseDecimal } from '../lib/format'
+import { energiesFor, type Expense, type Fillup, type Purchase, type Vehicle } from '../lib/types'
 import { PencilIcon, PlusIcon, SaveIcon, TrashIcon, XIcon } from './icons'
 
 interface Props {
   vehicles: Vehicle[]
   fillups: Fillup[]
+  expenses: Expense[]
+  purchases: Purchase[]
   userId: string
   onChanged: () => void
   showToast: (msg: string, kind?: 'ok' | 'err') => void
@@ -35,17 +37,25 @@ function FuelChips({ value, onChange }: { value: string | null; onChange: (f: st
   )
 }
 
-/** Panneau d'édition d'un véhicule (renommage, plaque, carburant, suppression) */
+/** Perte de valeur moyenne par mois entre l'achat et la revente */
+const monthlyLoss = (p: Purchase) =>
+  (p.price - p.resale_value) /
+  ((Date.parse(p.resale_on) - Date.parse(p.bought_on)) / 86_400_000 / (365.25 / 12))
+
+/** Panneau d'édition d'un véhicule (renommage, plaque, carburant, achat, suppression) */
 function Editor({
   vehicle,
-  fillupCount,
+  purchase,
+  entryCount,
   busy,
   setBusy,
   onDone,
   showToast,
 }: {
   vehicle: Vehicle
-  fillupCount: number
+  purchase: Purchase | null
+  /** pleins, recharges et autres dépenses, perdus avec le véhicule */
+  entryCount: number
   busy: boolean
   setBusy: (b: boolean) => void
   onDone: (changed: boolean) => void
@@ -60,13 +70,35 @@ function Editor({
   const [battery, setBattery] = useState(
     vehicle.battery_kwh != null ? String(vehicle.battery_kwh).replace('.', ',') : '',
   )
+  const [price, setPrice] = useState(purchase ? String(purchase.price).replace('.', ',') : '')
+  const [boughtOn, setBoughtOn] = useState(purchase?.bought_on ?? '')
+  const [resale, setResale] = useState(purchase ? String(purchase.resale_value).replace('.', ',') : '')
+  const [resaleOn, setResaleOn] = useState(purchase?.resale_on ?? '')
+  const [purchaseError, setPurchaseError] = useState<string | null>(null)
+  const loss = readPurchase()
   const [confirming, setConfirming] = useState(false)
   const [confirmText, setConfirmText] = useState('')
   const nameMatches = confirmText.trim().toLowerCase() === vehicle.name.trim().toLowerCase()
 
+  /** null = pas de prix d'achat ; un texte = ce qui manque */
+  function readPurchase(): Purchase | null | string {
+    if (![price, boughtOn, resale, resaleOn].some((v) => v.trim())) return null
+    const amount = (s: string) => parseDecimal(s.replace(/\s/g, ''))
+    const [p, r] = [amount(price), amount(resale)]
+    if (p == null || p <= 0) return 'Indique le prix d’achat, ou vide les quatre champs.'
+    if (!boughtOn) return 'Indique la date d’achat.'
+    if (r == null || r < 0) return 'Indique la valeur de revente estimée.'
+    if (!resaleOn) return 'Indique la date de revente prévue.'
+    if (resaleOn <= boughtOn) return 'La revente doit venir après l’achat.'
+    if (Math.max(p, r) >= 10_000_000) return 'Ce montant est trop grand.'
+    return { vehicle_id: vehicle.id, price: p, bought_on: boughtOn, resale_value: r, resale_on: resaleOn }
+  }
+
   async function save(e: FormEvent) {
     e.preventDefault()
     if (!name.trim()) return
+    if (typeof loss === 'string') return setPurchaseError(loss)
+    setPurchaseError(null)
     setBusy(true)
     try {
       await updateVehicle(vehicle.id, {
@@ -76,6 +108,7 @@ function Editor({
         home_kwh_price: energiesFor(fuel).includes('electric') ? parseDecimal(homePrice) : null,
         battery_kwh: energiesFor(fuel).includes('electric') ? parseDecimal(battery) : null,
       })
+      if (loss || purchase) await savePurchase(vehicle.id, loss)
       showToast('Véhicule modifié ✓')
       onDone(true)
     } catch (err) {
@@ -141,6 +174,34 @@ function Editor({
           </label>
         </>
       )}
+      <fieldset className="purchase">
+        <legend>Achat et revente (optionnel)</legend>
+        <div className="field-grid">
+          <label className="field">
+            <span className="lbl">Prix payé (€)</span>
+            <input type="text" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} />
+          </label>
+          <label className="field">
+            <span className="lbl">Acheté le</span>
+            <input type="date" value={boughtOn} onChange={(e) => setBoughtOn(e.target.value)} />
+          </label>
+          <label className="field">
+            <span className="lbl">Revente (€)</span>
+            <input type="text" inputMode="decimal" value={resale} onChange={(e) => setResale(e.target.value)} />
+          </label>
+          <label className="field">
+            <span className="lbl">Prévue le</span>
+            <input type="date" value={resaleOn} onChange={(e) => setResaleOn(e.target.value)} />
+          </label>
+        </div>
+        {purchaseError && <span className="field-error" role="alert">{purchaseError}</span>}
+        <span className="field-hint">
+          {loss && typeof loss !== 'string'
+            ? `Perte de valeur : ${fmtEur(monthlyLoss(loss))} par mois. `
+            : 'Une estimation suffit pour la revente. '}
+          Toi seul vois ces chiffres, pas tes invités.
+        </span>
+      </fieldset>
       <button className="btn btn-primary" disabled={busy}>
         <SaveIcon /> Enregistrer
       </button>
@@ -161,12 +222,12 @@ function Editor({
       {confirming && (
         <div className="danger-zone" style={{ marginTop: 16 }}>
           <p>
-            {fillupCount === 0
+            {entryCount === 0
               ? <>Supprimer « {vehicle.name} » ? Cette action est définitive.</>
-              : <>Supprimer « {vehicle.name} » et ses {fillupCount === 1 ? '1 plein' : `${fillupCount} pleins`} ?
+              : <>Supprimer « {vehicle.name} » et {entryCount === 1 ? 'sa saisie' : `ses ${entryCount} saisies`} ?
                 Tout l’historique de ce véhicule sera perdu. Cette action est définitive.</>}
           </p>
-          {fillupCount > 0 && (
+          {entryCount > 0 && (
             <input
               type="text"
               value={confirmText}
@@ -182,7 +243,7 @@ function Editor({
             <button
               type="button"
               className="btn-ghost btn-danger"
-              disabled={busy || (fillupCount > 0 && !nameMatches)}
+              disabled={busy || (entryCount > 0 && !nameMatches)}
               onClick={() => void remove()}
             >
               <TrashIcon /> Supprimer définitivement
@@ -274,24 +335,26 @@ function AddVehicleSheet({
   )
 }
 
-export default function VehicleManager({ vehicles, fillups, userId, onChanged, showToast }: Props) {
+export default function VehicleManager({ vehicles, fillups, expenses, purchases, userId, onChanged, showToast }: Props) {
   const [busy, setBusy] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
 
-  const countFor = (id: string) => fillups.filter((f) => f.vehicle_id === id).length
+  const countIn = (rows: { vehicle_id: string }[], id: string) => rows.filter((r) => r.vehicle_id === id).length
 
   return (
     <section className="card">
       <h2>Véhicules</h2>
       {vehicles.map((v) => {
-        const n = countFor(v.id)
+        const n = countIn(fillups, v.id)
+        const others = countIn(expenses, v.id)
         const mine = v.user_id === userId
         return editingId === v.id ? (
           <Editor
             key={v.id}
             vehicle={v}
-            fillupCount={n}
+            purchase={purchases.find((p) => p.vehicle_id === v.id) ?? null}
+            entryCount={n + others}
             busy={busy}
             setBusy={setBusy}
             showToast={showToast}
@@ -311,6 +374,7 @@ export default function VehicleManager({ vehicles, fillups, userId, onChanged, s
                 {v.plate ? `${v.plate} · ` : ''}
                 {v.fuel ? `${v.fuel} · ` : ''}
                 {n === 0 ? 'aucun plein' : n === 1 ? '1 plein' : `${n} pleins`}
+                {others > 0 && ` · ${others} dépense${others > 1 ? 's' : ''}`}
               </div>
             </div>
             {/* Seul le propriétaire modifie son véhicule (le serveur le garantit aussi) */}

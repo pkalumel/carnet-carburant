@@ -20,6 +20,8 @@ Record observations before turning them into features. Keep evidence, interpreta
 
 | S9 | 2026-12-27 | Analyse complète de l'application (demandée par Patrick), scénarios rejoués sur une copie | Ouverture de l'application sans réseau après expiration de la session, ou avec un serveur lent | Sans réseau et session expirée : 26 s d'écran vide, puis une page de connexion inutilisable. Serveur répondant en 8 s : 8 s d'écran vide | Enregistrer ou consulter dès l'ouverture, même sans réseau | Réseau absent ou faible à la station | Application inutilisable tant que le réseau ne revient pas, ou attente sans explication | Haute (reproduit) ; fréquence réelle inconnue | Corrigé — décision `2026-12-28-ouverture-sans-reseau` |
 
+| S10 | 2026-12-28 | Patrick, demande directe | Propriétaire de plusieurs voitures | Enregistrer aussi l'entretien, les pneus, les réparations et toutes les autres dépenses, pour « voir au final combien coûte une voiture sur une utilisation sur X temps » | Connaître le coût réel d'une voiture | Chaque facture hors énergie | Le coût affiché ne couvre que l'énergie | Haute (demande de l'utilisateur principal) | `features/2026-12-28-depenses-vehicule` |
+
 ## Review notes
 
 ### 2026-08-30

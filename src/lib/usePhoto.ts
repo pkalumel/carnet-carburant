@@ -2,8 +2,10 @@ import { useEffect, useState } from 'react'
 import { getPhotoUrl } from './db'
 import type { Fillup } from './types'
 
+type WithPhoto = Pick<Fillup, 'photo_path' | 'localPhoto'>
+
 /** URL d'affichage de la photo : sur le téléphone tant qu'elle n'est pas envoyée */
-export function usePhoto({ photo_path: path, localPhoto }: Fillup): string | null {
+export function usePhoto({ photo_path: path, localPhoto }: WithPhoto): string | null {
   const [url, setUrl] = useState<string | null>(null)
   useEffect(() => {
     if (localPhoto) {

@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react'
 import { supabase } from '../lib/supabase'
 import { useTheme, type ThemePref } from '../lib/theme'
-import type { Fillup, Vehicle } from '../lib/types'
+import { categoryLabel, dayToDate } from '../lib/expenses'
+import type { Expense, Fillup, Purchase, Vehicle } from '../lib/types'
 import VehicleManager from './VehicleManager'
 import ShareManager from './ShareManager'
 import { DownloadIcon, KeyIcon, LogoutIcon, ShieldIcon } from './icons'
@@ -9,6 +10,8 @@ import { DownloadIcon, KeyIcon, LogoutIcon, ShieldIcon } from './icons'
 interface Props {
   vehicles: Vehicle[]
   fillups: Fillup[]
+  expenses: Expense[]
+  purchases: Purchase[]
   userId: string
   userEmail: string | null
   isAdmin: boolean
@@ -18,12 +21,12 @@ interface Props {
 }
 
 /** CSV « Excel FR » : séparateur ; virgule décimale, BOM UTF-8 */
-function buildCsv(fillups: Fillup[], vehicles: Vehicle[]): string {
+function buildCsv(fillups: Fillup[], expenses: Expense[], vehicles: Vehicle[]): string {
   const byId = (id: string) => vehicles.find((v) => v.id === id)
   const dec = (v: number | null) => (v == null ? '' : String(v).replace('.', ','))
   const esc = (s: string) => (/[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s)
   const rows = [
-    'date;vehicule;carburant;energie;litres_ou_kwh;prix_total_eur;prix_unitaire_eur;compteur_km;plein_complet;estimation;batterie_avant_pct;batterie_apres_pct;lieu;notes;auteur',
+    'date;vehicule;carburant;energie;litres_ou_kwh;prix_total_eur;prix_unitaire_eur;compteur_km;plein_complet;estimation;batterie_avant_pct;batterie_apres_pct;lieu;notes;auteur;depense;reparti_sur_mois',
     ...fillups
       .filter((f) => !f.is_draft)
       .map((f) =>
@@ -43,20 +46,37 @@ function buildCsv(fillups: Fillup[], vehicles: Vehicle[]): string {
           esc(f.place ?? ''),
           esc(f.notes ?? ''),
           esc(f.created_by_email ?? ''),
+          '',
+          '',
         ].join(';'),
       ),
+    // mêmes colonnes : ce qui ne concerne qu'un plein reste vide
+    ...expenses.map((e) =>
+      [
+        dayToDate(e.spent_on).toLocaleDateString('fr-FR'),
+        esc(byId(e.vehicle_id)?.name ?? e.vehicle_id),
+        esc(byId(e.vehicle_id)?.fuel ?? ''),
+        'depense', '', dec(e.amount), '',
+        e.odometer_km ?? '',
+        '', '', '', '', '',
+        esc(e.notes ?? ''),
+        esc(e.created_by_email ?? ''),
+        categoryLabel(e.category),
+        e.spread_months ?? '',
+      ].join(';'),
+    ),
   ]
   return '﻿' + rows.join('\r\n')
 }
 
-export default function Settings({ vehicles, fillups, userId, userEmail, isAdmin, onOpenAdmin, onChanged, showToast }: Props) {
+export default function Settings({ vehicles, fillups, expenses, purchases, userId, userEmail, isAdmin, onOpenAdmin, onChanged, showToast }: Props) {
   const [theme, setTheme] = useTheme()
   const [newPassword, setNewPassword] = useState('')
   const [busy, setBusy] = useState(false)
-  const realCount = fillups.filter((f) => !f.is_draft).length
+  const realCount = fillups.filter((f) => !f.is_draft).length + expenses.length
 
   function exportCsv() {
-    const blob = new Blob([buildCsv(fillups, vehicles)], { type: 'text/csv;charset=utf-8' })
+    const blob = new Blob([buildCsv(fillups, expenses, vehicles)], { type: 'text/csv;charset=utf-8' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
@@ -86,7 +106,7 @@ export default function Settings({ vehicles, fillups, userId, userEmail, isAdmin
 
   return (
     <div className="settings-grid">
-      <VehicleManager vehicles={vehicles} fillups={fillups} userId={userId} onChanged={onChanged} showToast={showToast} />
+      <VehicleManager vehicles={vehicles} fillups={fillups} expenses={expenses} purchases={purchases} userId={userId} onChanged={onChanged} showToast={showToast} />
 
       <div className="settings-aside">
       {isAdmin && (
@@ -137,14 +157,14 @@ export default function Settings({ vehicles, fillups, userId, userEmail, isAdmin
         <h2>Données</h2>
         <p className="settings-note">
           {realCount === 0
-            ? 'Aucun plein à exporter pour l’instant.'
+            ? 'Aucune saisie à exporter pour l’instant.'
             : realCount === 1
-              ? '1 plein enregistré.'
-              : `${realCount} pleins enregistrés.`}{' '}
+              ? '1 saisie enregistrée.'
+              : `${realCount} saisies enregistrées.`}{' '}
           L’export CSV s’ouvre dans Excel, Numbers ou Google Sheets.
         </p>
         <button className="btn-ghost" style={{ width: '100%' }} onClick={exportCsv} disabled={realCount === 0}>
-          <DownloadIcon /> Exporter tous les pleins en CSV
+          <DownloadIcon /> Exporter toutes les saisies en CSV
         </button>
       </section>
 

@@ -1,7 +1,6 @@
 import { update } from 'idb-keyval'
 import { storedSession, supabase } from './supabase'
-import { listOutbox, patchOutbox, pendingToFillup, type PendingFillup } from './outbox'
-import type { Fillup } from './types'
+import { listOutbox, patchOutbox, pendingToExpense, pendingToFillup, type PendingEntry } from './outbox'
 
 /**
  * Envoi des saisies gardées sur le téléphone.
@@ -13,7 +12,8 @@ import type { Fillup } from './types'
  */
 
 /** Copie locale des données du serveur, propre à chaque compte */
-export const cacheKey = (name: 'vehicles' | 'fillups') =>
+export type CacheName = 'vehicles' | 'fillups' | 'expenses' | 'purchases'
+export const cacheKey = (name: CacheName) =>
   `cache:${name}:${storedSession()?.user.id}`
 export const BUCKET = 'pump-photos'
 
@@ -63,19 +63,26 @@ async function writeRow(row: Row, write: (row: Row) => PromiseLike<Reply>): Prom
   }
 }
 
-const insertRow = (row: Row) =>
+/** Où s'écrit une saisie : pleins et recharges, ou autres dépenses */
+export type EntryTable = 'fillups' | 'expenses'
+
+const insertRow = (table: EntryTable, row: Row) =>
   writeRow(row, (r) =>
-    supabase.from('fillups').insert(r).abortSignal(AbortSignal.timeout(ROW_TIMEOUT)),
+    supabase.from(table).insert(r).abortSignal(AbortSignal.timeout(ROW_TIMEOUT)),
   )
 
-export const updateRow = (id: string, patch: Row) =>
+export const updateRow = (table: EntryTable, id: string, patch: Row) =>
   writeRow(patch, (r) =>
-    supabase.from('fillups').update(r).eq('id', id).abortSignal(AbortSignal.timeout(ROW_TIMEOUT)),
+    supabase.from(table).update(r).eq('id', id).abortSignal(AbortSignal.timeout(ROW_TIMEOUT)),
   )
 
-export async function deleteRow(id: string, photoPath: string | null): Promise<void> {
+export async function deleteRow(
+  table: EntryTable,
+  id: string,
+  photoPath: string | null,
+): Promise<void> {
   const { error, status } = await supabase
-    .from('fillups')
+    .from(table)
     .delete()
     .eq('id', id)
     .abortSignal(AbortSignal.timeout(ROW_TIMEOUT))
@@ -83,11 +90,11 @@ export async function deleteRow(id: string, photoPath: string | null): Promise<v
   if (photoPath) await supabase.storage.from(BUCKET).remove([photoPath])
 }
 
-export const photoPathOf = (id: string, photo: Blob) =>
-  `pump/${id}.${photo.type === 'image/webp' ? 'webp' : 'jpg'}`
+export const photoPathOf = (table: EntryTable, id: string, photo: Blob) =>
+  `${table === 'expenses' ? 'expense' : 'pump'}/${id}.${photo.type === 'image/webp' ? 'webp' : 'jpg'}`
 
-export async function uploadPhoto(id: string, photo: Blob): Promise<string> {
-  const path = photoPathOf(id, photo)
+export async function uploadPhoto(table: EntryTable, id: string, photo: Blob): Promise<string> {
+  const path = photoPathOf(table, id, photo)
   const contentType = photo.type === 'image/webp' ? 'image/webp' : 'image/jpeg'
   let timer = 0
   const timeout = new Promise<never>((_, reject) => {
@@ -134,6 +141,7 @@ export function refusalReason(err: unknown): string | null {
   if (message.includes('odometer')) return 'Le compteur doit être supérieur à 0.'
   if (message.includes('liters')) return 'Le volume doit être supérieur à 0.'
   if (message.includes('total_price')) return 'Le prix ne peut pas être négatif.'
+  if (message.includes('amount')) return 'Le montant doit être supérieur à 0.'
   return `Réponse du serveur : ${message}`
 }
 
@@ -142,30 +150,33 @@ export function refusalReason(err: unknown): string | null {
 // ------------------------------------------------------------
 
 /** Version d'une saisie : change dès qu'elle est corrigée ou supprimée */
-const version = (i: PendingFillup) => `${i.localId}:${i.rev ?? 0}:${i.deleted ? 'x' : ''}`
+const version = (i: PendingEntry) => `${i.localId}:${i.rev ?? 0}:${i.deleted ? 'x' : ''}`
 
 /** Envoie une saisie ; renvoie le chemin de sa photo */
-export async function sendFillup(item: PendingFillup): Promise<string | null> {
+export async function sendEntry(item: PendingEntry): Promise<string | null> {
+  const table = item.table ?? 'fillups'
   if (item.deleted) {
     const { localId, photo, photoPath } = item
-    await deleteRow(localId, photoPath ?? (photo && photoPathOf(localId, photo)))
+    await deleteRow(table, localId, photoPath ?? (photo && photoPathOf(table, localId, photo)))
     return null
   }
-  const photo_path = item.photo ? await uploadPhoto(item.localId, item.photo) : null
+  const photo_path = item.photo ? await uploadPhoto(table, item.localId, item.photo) : null
   try {
-    await insertRow({ id: item.localId, ...item.input, photo_path })
+    await insertRow(table, { id: item.localId, ...item.input, photo_path })
   } catch (err) {
     // 23505 : déjà arrivée lors d'un essai dont la réponse s'est perdue
     if ((err as ServerError).code !== '23505') throw err
-    if (item.rev) await updateRow(item.localId, { ...item.input, ...(photo_path && { photo_path }) })
+    if (item.rev)
+      await updateRow(table, item.localId, { ...item.input, ...(photo_path && { photo_path }) })
   }
   return photo_path
 }
 
 /** L'écran reste juste même si le rechargement qui suit l'envoi échoue */
-function rememberSent(item: PendingFillup, photo_path: string | null): Promise<void> {
-  const { pending: _p, refused: _r, localPhoto: _l, ...row } = pendingToFillup(item)
-  return update<Fillup[]>(cacheKey('fillups'), (rows = []) => [
+function rememberSent(item: PendingEntry, photo_path: string | null): Promise<void> {
+  const shown = item.table ? pendingToExpense(item) : pendingToFillup(item)
+  const { pending: _p, refused: _r, localPhoto: _l, ...row } = shown
+  return update<{ id: string }[]>(cacheKey(item.table ?? 'fillups'), (rows = []) => [
     ...(item.deleted ? [] : [{ ...row, photo_path }]),
     ...rows.filter((r) => r.id !== row.id),
   ]).catch(() => {}) // un simple confort d'affichage : le serveur est à jour
@@ -207,7 +218,7 @@ async function drain(): Promise<number> {
       if (!item) continue
       tried.add(version(item))
       try {
-        const photoPath = await sendFillup(item)
+        const photoPath = await sendEntry(item)
         await rememberSent(item, photoPath)
         if (!item.deleted) synced++
         // corrigée ou supprimée pendant l'envoi : elle reste, et repart au tour suivant

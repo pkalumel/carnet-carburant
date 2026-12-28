@@ -1,15 +1,19 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { emailLinkType, storedSession, supabase } from './lib/supabase'
-import { loadFillups, loadLocalFillups, loadLocalVehicles, loadVehicles } from './lib/db'
+import {
+  loadExpenses, loadFillups, loadLocalExpenses, loadLocalFillups, loadLocalPurchases, loadLocalVehicles,
+  loadPurchases, loadVehicles,
+} from './lib/db'
 import { checkIsAdmin } from './lib/adminDb'
 import { claimShares } from './lib/sharesDb'
 import { listOutbox } from './lib/outbox'
 import { flushOutbox, onSyncChange, type SaveStatus } from './lib/sync'
-import type { Fillup, Vehicle } from './lib/types'
+import type { Energy, Expense, Fillup, Purchase, Vehicle } from './lib/types'
 import AuthScreen from './components/AuthScreen'
 import SetPasswordScreen from './components/SetPasswordScreen'
 import Splash from './components/Splash'
+import ExpenseForm from './components/ExpenseForm'
 import FillupForm from './components/FillupForm'
 import Home from './components/Home'
 import History from './components/History'
@@ -40,6 +44,8 @@ export default function App() {
   )
   const [vehicles, setVehicles] = useState<Vehicle[]>([])
   const [fillups, setFillups] = useState<Fillup[]>([])
+  const [expenses, setExpenses] = useState<Expense[]>([])
+  const [purchases, setPurchases] = useState<Purchase[]>([])
   // Premier chargement accompli : avant lui, une liste vide veut dire
   // « pas encore chargé », pas « aucun véhicule » — on n'affiche rien
   // plutôt que de faire clignoter l'écran « Bienvenue ! » au démarrage.
@@ -70,6 +76,8 @@ export default function App() {
   const update = usePwaUpdate()
   // Feuille de saisie GLOBALE : le « + » central l'ouvre depuis tout onglet
   const [entryOpen, setEntryOpen] = useState(bootAction === 'new' || bootAction === 'recharge')
+  // Type choisi dans la feuille ; null = un plein ou une recharge, selon le véhicule
+  const [entryChoice, setEntryChoice] = useState<{ kind: Energy | 'expense'; vehicleId: string } | null>(null)
   // Coche de succès : elle démarre AVANT la fermeture de la sheet pour rester visible
   const [successFlash, setSuccessFlash] = useState(false)
   const [fillCount, setFillCount] = useState(() => Number(localStorage.getItem(FILL_COUNT_KEY) ?? 0))
@@ -108,6 +116,8 @@ export default function App() {
     setLoaded(false)
     setVehicles([])
     setFillups([])
+    setExpenses([])
+    setPurchases([])
   }, [accountId])
 
   const refreshSeq = useRef({ started: 0, shown: 0 })
@@ -122,26 +132,33 @@ export default function App() {
     setLoadFailed(false)
 
     // Ce que le téléphone sait déjà s'affiche sans attendre le serveur
-    const [localV, localF] = await Promise.all([loadLocalVehicles(), loadLocalFillups()])
+    const [localV, localF, localE, localP] = await Promise.all([
+      loadLocalVehicles(), loadLocalFillups(), loadLocalExpenses(), loadLocalPurchases(),
+    ])
     if (isLate()) return
     refreshSeq.current.shown = seq
     setFillups(localF)
+    setExpenses(localE)
+    setPurchases(localP)
     if (localV.length > 0) {
       setVehicles((shown) => (shown.length > 0 ? shown : localV))
       setLoaded(true)
     }
     await showUnsent()
 
-    let [v, f] = await Promise.all([loadVehicles(), loadFillups()])
+    const loadAll = () => Promise.all([loadVehicles(), loadFillups(), loadExpenses(), loadPurchases()])
+    let [v, f, e, p] = await loadAll()
     // Course possible juste après la connexion : la requête part avant que la
     // session soit active et retombe sur un cache vide alors que des pleins
     // existent. Un nouvel essai après un court délai suffit.
     if (v?.length === 0 && f.some((x) => !x.pending)) {
       await new Promise((r) => setTimeout(r, 800))
-      ;[v, f] = await Promise.all([loadVehicles(), loadFillups()])
+      ;[v, f, e, p] = await loadAll()
     }
     if (isLate()) return
     setFillups(f)
+    setExpenses(e)
+    setPurchases(p)
     if (v) {
       setVehicles(v)
       setLoaded(true)
@@ -280,12 +297,15 @@ export default function App() {
   // faire clignoter l'onboarding « Bienvenue ! » ou des écrans vides.
   if (!loaded) return <Splash onRetry={loadFailed ? () => void refresh() : undefined} />
 
-  const filtered =
-    vehicleFilter === 'all' ? fillups : fillups.filter((f) => f.vehicle_id === vehicleFilter)
+  const ofVehicle = <T extends { vehicle_id: string }>(rows: T[]) =>
+    vehicleFilter === 'all' ? rows : rows.filter((r) => r.vehicle_id === vehicleFilter)
+  const filtered = ofVehicle(fillups)
+  const filteredExpenses = ofVehicle(expenses)
   const userEmail = session.user.email ?? null
   const userId = session.user.id
-  const refused = fillups.filter((f) => f.refused)
-  const waitingCount = fillups.filter((f) => f.pending && !f.refused).length
+  const entries = [...fillups, ...expenses]
+  const refused = entries.filter((f) => f.refused)
+  const waitingCount = entries.filter((f) => f.pending && !f.refused).length
 
   function openEntry(id: string) {
     setVehicleFilter('all') // le véhicule d'une saisie refusée peut avoir disparu
@@ -293,8 +313,30 @@ export default function App() {
     setTab('history')
   }
 
+  function closeEntry() {
+    setEntryOpen(false)
+    setEntryChoice(null)
+  }
+
+  /** Suite d'un enregistrement dans la feuille : coche, puis fermeture */
+  function onEntrySaved(saved: { id: string; status: SaveStatus }, draft: boolean, done?: string) {
+    if (saved.status === 'refused') {
+      closeEntry()
+    } else {
+      navigator.vibrate?.(30)
+      setSuccessFlash(true)
+      window.setTimeout(closeEntry, 150)
+      window.setTimeout(() => setSuccessFlash(false), 900)
+    }
+    onSaved(saved, draft, done)
+  }
+
   /** Suite d'un enregistrement, depuis le formulaire comme depuis la photo rapide */
-  function onSaved({ id, status }: { id: string; status: SaveStatus }, draft: boolean) {
+  function onSaved(
+    { id, status }: { id: string; status: SaveStatus },
+    draft: boolean,
+    done = 'Plein enregistré ✓',
+  ) {
     if (status === 'refused') {
       showToast('Gardé sur le téléphone, mais refusé par le serveur', 'err', undefined, 6000)
       openEntry(id)
@@ -304,7 +346,7 @@ export default function App() {
           ? 'Enregistré sur le téléphone — synchronisation dès que possible'
           : draft
             ? 'Photo enregistrée — à compléter dans l’historique'
-            : 'Plein enregistré ✓',
+            : done,
       )
       if (draft) setTab('history')
     }
@@ -407,7 +449,7 @@ export default function App() {
       )}
       {!online && (
         <div className="netbanner offline">
-          Hors ligne — les pleins saisis seront synchronisés au retour du réseau
+          Hors ligne — les saisies seront synchronisées au retour du réseau
         </div>
       )}
       {online && waitingCount > 0 && (
@@ -437,12 +479,13 @@ export default function App() {
                   <div className="empty-title">Bienvenue !</div>
                   Commence par ajouter le premier véhicule de la famille juste en dessous.
                 </div>
-                <VehicleManager vehicles={vehicles} fillups={fillups} userId={userId} onChanged={() => void refresh()} showToast={showToast} />
+                <VehicleManager vehicles={vehicles} fillups={fillups} expenses={expenses} purchases={purchases} userId={userId} onChanged={() => void refresh()} showToast={showToast} />
               </>
             ) : (
               <Home
                 vehicles={vehicles}
                 fillups={filtered}
+                expenses={filteredExpenses}
                 vehicleFilter={vehicleFilter}
                 userEmail={userEmail}
                 showToast={showToast}
@@ -462,8 +505,10 @@ export default function App() {
           <History
             fillups={filtered}
             allFillups={fillups}
+            expenses={filteredExpenses}
             vehicles={vehicles}
             userId={userId}
+            userEmail={userEmail}
             initialEditId={draftToOpen}
             onInitialEditConsumed={() => setDraftToOpen(null)}
             onResetFilter={() => setVehicleFilter('all')}
@@ -474,7 +519,13 @@ export default function App() {
 
         {tab === 'stats' && (
           <Suspense fallback={<div className="card empty">Chargement…</div>}>
-            <Stats fillups={filtered} vehicles={vehicles} vehicleFilter={vehicleFilter} />
+            <Stats
+              fillups={filtered}
+              expenses={filteredExpenses}
+              purchases={purchases}
+              vehicles={vehicles}
+              vehicleFilter={vehicleFilter}
+            />
           </Suspense>
         )}
 
@@ -482,6 +533,8 @@ export default function App() {
           <Settings
             vehicles={vehicles}
             fillups={fillups}
+            expenses={expenses}
+            purchases={purchases}
             userId={userId}
             userEmail={userEmail}
             isAdmin={isAdmin}
@@ -509,7 +562,7 @@ export default function App() {
           </button>
           <button
             className="tab-plus"
-            aria-label="Saisir un plein ou une recharge"
+            aria-label="Saisir un plein, une recharge ou une dépense"
             onClick={() => setEntryOpen(true)}
           >
             <PlusIcon size={26} />
@@ -524,33 +577,37 @@ export default function App() {
       </nav>
 
       {entryOpen && (
-        <div className="page-modal" role="dialog" aria-modal="true" aria-label="Saisie d’un plein">
-          <FillupForm
-            vehicles={vehicles}
-            fillups={fillups}
-            defaultVehicleId={vehicleFilter !== 'all' ? vehicleFilter : null}
-            defaultEnergy={bootAction === 'recharge' ? 'electric' : undefined}
-            userEmail={userEmail}
-            showToast={showToast}
-            onClose={() => setEntryOpen(false)}
-            onSaved={(saved, draft) => {
-              if (saved.status === 'refused') {
-                setEntryOpen(false)
-              } else {
-                navigator.vibrate?.(30)
-                setSuccessFlash(true)
-                window.setTimeout(() => setEntryOpen(false), 150)
-                window.setTimeout(() => setSuccessFlash(false), 900)
-              }
-              onSaved(saved, draft)
-            }}
-          />
+        <div className="page-modal" role="dialog" aria-modal="true" aria-label="Nouvelle saisie">
+          {entryChoice?.kind === 'expense' ? (
+            <ExpenseForm
+              vehicles={vehicles}
+              fillups={fillups}
+              defaultVehicleId={entryChoice.vehicleId}
+              userEmail={userEmail}
+              showToast={showToast}
+              onClose={closeEntry}
+              onFillup={(kind, vehicleId) => setEntryChoice({ kind, vehicleId })}
+              onSaved={(saved) => onEntrySaved(saved, false, 'Dépense enregistrée ✓')}
+            />
+          ) : (
+            <FillupForm
+              vehicles={vehicles}
+              fillups={fillups}
+              defaultVehicleId={entryChoice?.vehicleId ?? (vehicleFilter !== 'all' ? vehicleFilter : null)}
+              defaultEnergy={entryChoice?.kind ?? (bootAction === 'recharge' ? 'electric' : undefined)}
+              userEmail={userEmail}
+              showToast={showToast}
+              onClose={closeEntry}
+              onExpense={(vehicleId) => setEntryChoice({ kind: 'expense', vehicleId })}
+              onSaved={onEntrySaved}
+            />
+          )}
         </div>
       )}
 
       {successFlash && (
         <div className="success-flash" role="status" aria-live="polite">
-          <span className="sr-only">Plein enregistré</span>
+          <span className="sr-only">Enregistré</span>
           <svg viewBox="0 0 52 52" aria-hidden>
             <circle cx="26" cy="26" r="24" />
             <path d="M15 27l7 7 15-16" />

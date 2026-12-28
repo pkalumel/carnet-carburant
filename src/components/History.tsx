@@ -1,25 +1,30 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { fillupStatus } from '../lib/completeness'
-import { deleteFillup, updateFillup } from '../lib/db'
+import { deleteExpense, deleteFillup, updateFillup } from '../lib/db'
+import { categoryLabel, dayToDate, spreadLabel, totalExpenses } from '../lib/expenses'
 import { downscalePhoto } from '../lib/image'
 import {
-  fmtConso, fmtConsoElec, fmtDateTime, fmtEur, fmtKm, fmtKwh, fmtLiters, fmtPricePerKwh,
+  fmtConso, fmtConsoElec, fmtDate, fmtDateTime, fmtEur, fmtKm, fmtKwh, fmtLiters, fmtPricePerKwh,
   fmtPricePerL, toLocalInputValue,
 } from '../lib/format'
 import { mapsUrl } from '../lib/geo'
 import { consumptionSeries, summarize, type ConsoPoint } from '../lib/stats'
 import { Meter } from './chartKit'
 import { EntryFields, PctFieldsOptional, useEntryState } from './EntryFields'
-import { energiesFor, type Energy, type Fillup, type Vehicle } from '../lib/types'
+import ExpenseForm from './ExpenseForm'
+import { energiesFor, type Energy, type Expense, type Fillup, type Vehicle } from '../lib/types'
 import { usePhoto } from '../lib/usePhoto'
-import { AttachIcon, BoltIcon, ClockIcon, PinIcon, PumpIcon, SaveIcon, TrashIcon, XIcon } from './icons'
+import { AttachIcon, BoltIcon, ClockIcon, PinIcon, PumpIcon, SaveIcon, TrashIcon, WrenchIcon, XIcon } from './icons'
 
 interface Props {
   fillups: Fillup[]
   /** Liste complète, non filtrée : sert aux validations inter-véhicules */
   allFillups: Fillup[]
+  /** autres dépenses, filtrées comme les pleins */
+  expenses: Expense[]
   vehicles: Vehicle[]
   userId: string
+  userEmail: string | null
   /** ouverture directe d'un plein (depuis « À compléter » de l'accueil) */
   initialEditId?: string | null
   onInitialEditConsumed?: () => void
@@ -34,20 +39,55 @@ interface Props {
   ) => void
 }
 
-function Thumb({ fillup }: { fillup: Fillup }) {
-  const url = usePhoto(fillup)
+/** Une ligne de l'historique : plein, recharge ou autre dépense */
+type Row = { id: string; at: Date } & ({ f: Fillup; e: null } | { f: null; e: Expense })
+
+function Thumb({ entry, alt }: { entry: Fillup | Expense; alt: string }) {
+  const url = usePhoto(entry)
   if (!url) return <div className="thumb" aria-hidden />
-  return <img className="thumb" src={url} alt="Photo de la pompe" />
+  return <img className="thumb" src={url} alt={alt} />
 }
 
 /** Saisie encore sur le téléphone : en attente du réseau, ou refusée */
-function PendingBadge({ fillup }: { fillup: Fillup }) {
-  if (!fillup.pending) return null
-  if (fillup.refused) return <span className="badge badge-refused">Refusée</span>
+function PendingBadge({ entry }: { entry: Fillup | Expense }) {
+  if (!entry.pending) return null
+  if (entry.refused) return <span className="badge badge-refused">Refusée</span>
   return (
     <span className="pending-dot" title="En attente de synchronisation">
       <ClockIcon size={13} />
     </span>
+  )
+}
+
+/** Contenu d'une ligne « autre dépense » dans la liste mobile */
+function ExpenseItem({ expense: e, vehicleName }: { expense: Expense; vehicleName: string }) {
+  return (
+    <>
+      {e.photo_path || e.localPhoto ? (
+        <Thumb entry={e} alt="Photo de la facture" />
+      ) : (
+        <div className="thumb ph other">
+          <WrenchIcon size={22} />
+        </div>
+      )}
+      <div className="body">
+        <div className="date">
+          {fmtDate(dayToDate(e.spent_on).toISOString())} · {vehicleName}
+          <PendingBadge entry={e} />
+        </div>
+        <div className="nums">{fmtEur(e.amount)}</div>
+        <div className="sub">
+          {categoryLabel(e.category)}
+          {e.spread_months ? ` · réparti sur ${spreadLabel(e.spread_months)}` : ''}
+          {e.notes ? ` · ${e.notes}` : ''}
+        </div>
+        <div className="sub2">
+          {[e.odometer_km != null && fmtKm(e.odometer_km), e.created_by_email?.split('@')[0]]
+            .filter(Boolean)
+            .join(' · ')}
+        </div>
+      </div>
+    </>
   )
 }
 
@@ -363,22 +403,27 @@ function SwipeRow({
 // Liste de l'historique
 // ------------------------------------------------------------
 
-const monthOf = (iso: string) =>
-  new Date(iso).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' })
+const monthOf = (d: Date) => d.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' })
+
+/** « 3 pleins », ou « 4 saisies » dès qu'une autre dépense s'y mêle */
+const countLabel = ({ n, others }: { n: number; others: number }) => {
+  const noun = others > 0 ? 'saisie' : 'plein'
+  return `${n} ${noun}${n > 1 ? 's' : ''}`
+}
 
 export default function History({
-  fillups, allFillups, vehicles, userId, initialEditId, onInitialEditConsumed, onChanged, onResetFilter, showToast,
+  fillups, allFillups, expenses, vehicles, userId, userEmail, initialEditId, onInitialEditConsumed, onChanged, onResetFilter, showToast,
 }: Props) {
   const [editingId, setEditingId] = useState<string | null>(null)
-  // Filtres rapides d'énergie, appliqués à la liste ET au tableau desktop
-  const [energyFilter, setEnergyFilter] = useState<'all' | Energy>('all')
+  // Filtres rapides de type, appliqués à la liste ET au tableau desktop
+  const [kindFilter, setKindFilter] = useState<'all' | Energy | 'expense'>('all')
   // Une seule rangée « swipée » ouverte à la fois
   const [swipeOpenId, setSwipeOpenId] = useState<string | null>(null)
 
   // Suppression optimiste : la ligne disparaît tout de suite, la vraie
   // suppression part après 6 s sauf Annuler ; départ de l'écran = commit.
   const [hiddenId, setHiddenId] = useState<string | null>(null)
-  const pendingDeleteRef = useRef<{ f: Fillup; timer: number } | null>(null)
+  const pendingDeleteRef = useRef<{ row: Row; timer: number } | null>(null)
   // Refs stables : commitDelete ne doit JAMAIS changer d'identité, sinon le
   // cleanup d'effet committerait la suppression au premier re-rendu.
   const onChangedRef = useRef(onChanged)
@@ -390,7 +435,7 @@ export default function History({
     if (!p) return
     pendingDeleteRef.current = null
     window.clearTimeout(p.timer)
-    void deleteFillup(p.f)
+    void (p.row.f ? deleteFillup(p.row.f) : deleteExpense(p.row.e))
       .then(() => {
         setHiddenId(null)
         onChangedRef.current()
@@ -400,14 +445,14 @@ export default function History({
         showToastRef.current('Suppression impossible', 'err')
       })
   }).current
-  const requestDelete = (f: Fillup) => {
+  const requestDelete = (row: Row) => {
     if (pendingDeleteRef.current) commitDelete()
     const timer = window.setTimeout(() => commitDelete(), 6000)
-    pendingDeleteRef.current = { f, timer }
-    setHiddenId(f.id)
+    pendingDeleteRef.current = { row, timer }
+    setHiddenId(row.id)
     setEditingId(null)
     showToast(
-      f.energy === 'electric' ? 'Recharge supprimée' : 'Plein supprimé',
+      !row.f ? 'Dépense supprimée' : row.f.energy === 'electric' ? 'Recharge supprimée' : 'Plein supprimé',
       'ok',
       {
         label: 'Annuler',
@@ -453,19 +498,40 @@ export default function History({
     () => new Set(vehicles.filter((v) => v.user_id === userId).map((v) => v.id)),
     [vehicles, userId],
   )
-  const canEdit = (f: Fillup) =>
+  const canEdit = (f: Fillup | Expense) =>
     f.pending || myVehicles.has(f.vehicle_id) || f.created_by === userId
 
-  const drafts = fillups.filter((f) => f.is_draft && canEdit(f))
-  const editing = fillups.find((f) => f.id === editingId) ?? null
+  const openRow = (r: Row) => {
+    if (canEdit(r.f ?? r.e)) setEditingId(r.id)
+    else showToast('Seul l’auteur ou le propriétaire peut modifier cette saisie', 'err')
+  }
 
-  const hasBothEnergies = useMemo(
-    () => fillups.some((f) => f.energy === 'electric') && fillups.some((f) => f.energy !== 'electric'),
-    [fillups],
+  const drafts = fillups.filter((f) => f.is_draft && canEdit(f))
+  const rows = useMemo<Row[]>(
+    () =>
+      [
+        ...fillups.map((f) => ({ id: f.id, at: new Date(f.filled_at), f, e: null })),
+        ...expenses.map((e) => ({ id: e.id, at: dayToDate(e.spent_on), f: null, e })),
+      ].sort((a, b) => b.at.getTime() - a.at.getTime()),
+    [fillups, expenses],
+  )
+  const editing = rows.find((r) => r.id === editingId) ?? null
+
+  const kinds = useMemo(
+    () =>
+      (
+        [
+          ['fuel', 'Carburant', fillups.some((f) => f.energy !== 'electric')],
+          ['electric', 'Recharges', fillups.some((f) => f.energy === 'electric')],
+          ['expense', 'Dépenses', expenses.length > 0],
+        ] as const
+      ).filter(([, , present]) => present),
+    [fillups, expenses],
   )
   const list = useMemo(
-    () => (energyFilter === 'all' ? fillups : fillups.filter((f) => f.energy === energyFilter)),
-    [fillups, energyFilter],
+    () =>
+      kindFilter === 'all' ? rows : rows.filter((r) => (r.f ? r.f.energy : 'expense') === kindFilter),
+    [rows, kindFilter],
   )
 
   // Un défilement de page referme la rangée swipée
@@ -479,25 +545,25 @@ export default function History({
   // Pagination douce : l'année en cours d'abord, le passé à la demande
   const [yearsBack, setYearsBack] = useState(0)
   const cutoffYear = new Date().getFullYear() - yearsBack
-  const visibleFillups = useMemo(
-    () => list.filter((f) => f.id !== hiddenId && new Date(f.filled_at).getFullYear() >= cutoffYear),
+  const visibleRows = useMemo(
+    () => list.filter((r) => r.id !== hiddenId && r.at.getFullYear() >= cutoffYear),
     [list, cutoffYear, hiddenId],
   )
   const hasOlder = useMemo(
-    () => list.some((f) => new Date(f.filled_at).getFullYear() < cutoffYear),
+    () => list.some((r) => r.at.getFullYear() < cutoffYear),
     [list, cutoffYear],
   )
 
   // Groupes par mois (pour la liste mobile en carnet réglé)
   const monthGroups = useMemo(() => {
-    const out: { label: string; items: typeof fillups }[] = []
-    for (const f of visibleFillups) {
-      const label = monthOf(f.filled_at)
+    const out: { label: string; items: Row[] }[] = []
+    for (const r of visibleRows) {
+      const label = monthOf(r.at)
       if (out.length === 0 || out[out.length - 1].label !== label) out.push({ label, items: [] })
-      out[out.length - 1].items.push(f)
+      out[out.length - 1].items.push(r)
     }
     return out
-  }, [visibleFillups])
+  }, [visibleRows])
 
   // Distance et conso de chaque plein (période close par ce plein), par véhicule et par énergie
   const consoByFillup = useMemo(() => {
@@ -518,19 +584,22 @@ export default function History({
 
   // Agrégats par mois affiché (liste éventuellement filtrée par véhicule)
   const monthAgg = useMemo(() => {
-    const map = new Map<string, { total: number; n: number }>()
-    for (const f of list) {
-      const label = monthOf(f.filled_at)
-      const agg = map.get(label) ?? { total: 0, n: 0 }
-      if (f.total_price != null) agg.total += f.total_price
-      if (!f.is_draft) agg.n += 1
+    const map = new Map<string, { total: number; n: number; others: number }>()
+    for (const r of list) {
+      const label = monthOf(r.at)
+      const agg = map.get(label) ?? { total: 0, n: 0, others: 0 }
+      agg.total += (r.f ? r.f.total_price : r.e.amount) ?? 0
+      if (!r.f?.is_draft) agg.n += 1
+      if (r.e) agg.others += 1
       map.set(label, agg)
     }
     return map
   }, [list])
 
   // Résumé de la liste affichée, pour le bandeau de tête
-  const summary = useMemo(() => summarize(list), [list])
+  const summary = useMemo(() => summarize(list.flatMap((r) => r.f ?? [])), [list])
+  const listExpenses = useMemo(() => list.flatMap((r) => r.e ?? []), [list])
+  const listCount = { n: summary.count + listExpenses.length, others: listExpenses.length }
 
   // La feuille ouverte fige le défilement de la page derrière
   useEffect(() => {
@@ -541,7 +610,7 @@ export default function History({
     }
   }, [editing])
 
-  if (fillups.length === 0) {
+  if (rows.length === 0) {
     const filteredOut = allFillups.some((f) => !f.is_draft)
     return (
       <div className="card empty">
@@ -577,36 +646,35 @@ export default function History({
       )}
 
       {/* Bandeau agrégé de la liste affichée */}
-      {summary.count > 0 && (
+      {listCount.n > 0 && (
         <section className="card history-band">
           <div className="meter-row">
-            <Meter value={String(summary.count)} label={summary.count > 1 ? 'Pleins' : 'Plein'} />
-            <Meter value={fmtEur(summary.totalSpent)} label="Total dépensé" />
             <Meter
-              value={
-                summary.avgPricePerLiter != null
-                  ? fmtPricePerL(summary.avgPricePerLiter)
-                  : fmtPricePerKwh(summary.avgPricePerKwh)
-              }
-              label="Prix moyen"
+              value={String(listCount.n)}
+              label={(listCount.others > 0 ? 'Saisie' : 'Plein') + (listCount.n > 1 ? 's' : '')}
             />
+            <Meter value={fmtEur(summary.totalSpent + totalExpenses(listExpenses))} label="Total dépensé" />
+            {summary.count > 0 && (
+              <Meter
+                value={
+                  summary.avgPricePerLiter != null
+                    ? fmtPricePerL(summary.avgPricePerLiter)
+                    : fmtPricePerKwh(summary.avgPricePerKwh)
+                }
+                label="Prix moyen"
+              />
+            )}
           </div>
         </section>
       )}
-      {hasBothEnergies && (
+      {(kinds.length > 1 || kindFilter !== 'all') && (
         <div className="chips history-filter">
-          {(
-            [
-              ['all', 'Tous'],
-              ['fuel', 'Carburant'],
-              ['electric', 'Recharges'],
-            ] as const
-          ).map(([key, label]) => (
+          {([['all', 'Tous'], ...kinds] as const).map(([key, label]) => (
             <button
               key={key}
               type="button"
-              className={energyFilter === key ? 'chip active' : 'chip'}
-              onClick={() => setEnergyFilter(key)}
+              className={kindFilter === key ? 'chip active' : 'chip'}
+              onClick={() => setKindFilter(key)}
             >
               {label}
             </button>
@@ -616,9 +684,11 @@ export default function History({
 
       {list.length === 0 && (
         <div className="card empty">
-          {energyFilter === 'electric'
-            ? 'Aucune recharge dans cette liste.'
-            : 'Aucun plein carburant dans cette liste.'}
+          {kindFilter === 'expense'
+            ? 'Aucune autre dépense dans cette liste.'
+            : kindFilter === 'electric'
+              ? 'Aucune recharge dans cette liste.'
+              : 'Aucun plein carburant dans cette liste.'}
         </div>
       )}
 
@@ -638,36 +708,41 @@ export default function History({
             </tr>
           </thead>
           <tbody>
-            {visibleFillups.map((f, i) => {
-              const label = monthOf(f.filled_at)
-              const showLabel = i === 0 || monthOf(visibleFillups[i - 1].filled_at) !== label
-              const conso = consoByFillup.get(`${f.vehicle_id}|${f.energy}|${f.filled_at}`)
-              const electric = f.energy === 'electric'
+            {visibleRows.map((r, i) => {
+              const label = monthOf(r.at)
+              const showLabel = i === 0 || monthOf(visibleRows[i - 1].at) !== label
+              const { f, e } = r
+              const conso = f && consoByFillup.get(`${f.vehicle_id}|${f.energy}|${f.filled_at}`)
+              const electric = f?.energy === 'electric'
               return (
-                <Fragment key={f.id}>
+                <Fragment key={r.id}>
                   {showLabel && (
                     <tr className="month-row">
                       <td colSpan={8}>
                         {label}
                         <span className="month-sub">
-                          {(monthAgg.get(label)?.n ?? 0) > 1
-                            ? `${monthAgg.get(label)?.n} pleins`
-                            : '1 plein'}
+                          {countLabel(monthAgg.get(label) ?? { n: 0, others: 0 })}
                         </span>
                         <span className="month-total">{fmtEur(monthAgg.get(label)?.total ?? null)}</span>
                       </td>
                     </tr>
                   )}
-                  <tr
-                    className="rowlink"
-                    onClick={() => {
-                      if (!canEdit(f)) {
-                        showToast('Seul l’auteur ou le propriétaire peut modifier cette saisie', 'err')
-                        return
-                      }
-                      setEditingId(f.id)
-                    }}
-                  >
+                  {e ? (
+                    <tr className="rowlink" onClick={() => openRow(r)}>
+                      <td className="admin-num">{fmtDate(r.at.toISOString())}</td>
+                      <td>{vehicleName(e.vehicle_id)}</td>
+                      <td className="admin-num" style={{ textAlign: 'right' }}>—</td>
+                      <td className="admin-num" style={{ textAlign: 'right' }}>{fmtEur(e.amount)}</td>
+                      <td className="admin-num" style={{ textAlign: 'right' }}>—</td>
+                      <td className="admin-num" style={{ textAlign: 'right' }}>{fmtKm(e.odometer_km)}</td>
+                      <td className="admin-num" style={{ textAlign: 'right' }}>—</td>
+                      <td>
+                        <span className="badge badge-partial">{categoryLabel(e.category)}</span>
+                        <PendingBadge entry={e} />
+                      </td>
+                    </tr>
+                  ) : (
+                  <tr className="rowlink" onClick={() => openRow(r)}>
                     <td className="admin-num">{fmtDateTime(f.filled_at)}</td>
                     <td>{vehicleName(f.vehicle_id)}</td>
                     <td className="admin-num" style={{ textAlign: 'right' }}>
@@ -699,12 +774,13 @@ export default function History({
                           Estimé
                         </span>
                       )}
-                      <PendingBadge fillup={f} />
+                      <PendingBadge entry={f} />
                       {!f.is_full && !f.is_draft && (
                         <span className="badge badge-partial">{electric ? 'Partielle' : 'Partiel'}</span>
                       )}
                     </td>
                   </tr>
+                  )}
                 </Fragment>
               )
             })}
@@ -718,43 +794,46 @@ export default function History({
           <div className="month-label">
             {g.label}
             <span className="month-sub">
-              {(monthAgg.get(g.label)?.n ?? 0) > 1 ? `${monthAgg.get(g.label)?.n} pleins` : '1 plein'}
+              {countLabel(monthAgg.get(g.label) ?? { n: 0, others: 0 })}
             </span>
             <span className="month-total">{fmtEur(monthAgg.get(g.label)?.total ?? null)}</span>
           </div>
           <div className="card month-card">
-          {g.items.map((f) => {
-        const conso = consoByFillup.get(`${f.vehicle_id}|${f.energy}|${f.filled_at}`)
-        const electric = f.energy === 'electric'
+          {g.items.map((r) => {
+        const { f, e } = r
+        const conso = f && consoByFillup.get(`${f.vehicle_id}|${f.energy}|${f.filled_at}`)
+        const electric = f?.energy === 'electric'
         return (
           <SwipeRow
-            key={f.id}
-            enabled={canEdit(f)}
-            open={swipeOpenId === f.id}
-            onOpenChange={(o) => setSwipeOpenId(o ? f.id : null)}
+            key={r.id}
+            enabled={canEdit(f ?? e)}
+            open={swipeOpenId === r.id}
+            onOpenChange={(o) => setSwipeOpenId(o ? r.id : null)}
             onDelete={() => {
               setSwipeOpenId(null)
-              requestDelete(f)
+              requestDelete(r)
             }}
-            deleteLabel={electric ? 'Supprimer cette recharge' : 'Supprimer ce plein'}
+            deleteLabel={
+              e ? 'Supprimer cette dépense' : electric ? 'Supprimer cette recharge' : 'Supprimer ce plein'
+            }
           >
             <button
-              className={f.is_draft ? 'fillup-item draft' : 'fillup-item'}
+              className={f?.is_draft ? 'fillup-item draft' : 'fillup-item'}
               onClick={() => {
                 if (swipeOpenId) {
                   // tap ailleurs : referme la rangée ouverte, sans naviguer
                   setSwipeOpenId(null)
                   return
                 }
-                if (!canEdit(f)) {
-                  showToast('Seul l’auteur ou le propriétaire peut modifier cette saisie', 'err')
-                  return
-                }
-                setEditingId(f.id)
+                openRow(r)
               }}
             >
+              {e ? (
+                <ExpenseItem expense={e} vehicleName={vehicleName(e.vehicle_id)} />
+              ) : (
+              <>
               {f.photo_path || f.localPhoto ? (
-                <Thumb fillup={f} />
+                <Thumb entry={f} alt="Photo de la pompe" />
               ) : (
                 <div className={electric ? 'thumb ph elec' : 'thumb ph fuel'}>
                   {electric ? <BoltIcon size={22} /> : <PumpIcon size={22} />}
@@ -770,7 +849,7 @@ export default function History({
                       Estimé
                     </span>
                   )}
-                  <PendingBadge fillup={f} />
+                  <PendingBadge entry={f} />
                   {!f.is_full && !f.is_draft && (
                     <span className="badge badge-partial">{electric ? 'Partielle' : 'Partiel'}</span>
                   )}
@@ -801,6 +880,8 @@ export default function History({
                   </>
                 )}
               </div>
+              </>
+              )}
             </button>
           </SwipeRow>
         )
@@ -816,14 +897,41 @@ export default function History({
         </button>
       )}
 
-      {editing && (
+      {editing?.e && (
+        <div className="page-modal" role="dialog" aria-modal="true" aria-label="Édition de la dépense">
+          <ExpenseForm
+            key={editing.id}
+            initial={editing.e}
+            vehicles={vehicles}
+            fillups={allFillups}
+            defaultVehicleId={editing.e.vehicle_id}
+            userEmail={userEmail}
+            onDelete={() => requestDelete(editing)}
+            showToast={showToast}
+            onClose={() => setEditingId(null)}
+            onSaved={({ status }) => {
+              onChanged()
+              // refusée : l'éditeur reste ouvert, le nouveau motif s'affiche en haut
+              if (status === 'refused') return showToast('Le serveur refuse encore cette saisie', 'err')
+              setEditingId(null)
+              showToast(
+                status === 'queued'
+                  ? 'Gardé sur le téléphone — synchronisation dès que possible'
+                  : 'Dépense modifiée ✓',
+              )
+            }}
+          />
+        </div>
+      )}
+
+      {editing?.f && (
         <div className="page-modal" role="dialog" aria-modal="true" aria-label="Édition du plein">
           <Editor
             key={editing.id}
-            fillup={editing}
+            fillup={editing.f}
             vehicles={vehicles}
             allFillups={allFillups}
-            onDeleteRequest={requestDelete}
+            onDeleteRequest={() => requestDelete(editing)}
             showToast={showToast}
             onDone={() => {
               setEditingId(null)

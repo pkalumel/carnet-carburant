@@ -225,7 +225,7 @@ console.log('— Navigation —')
   check('nav : « + » central présent', (await plus.count()) === 1)
   check(
     'nav : aria-label du « + »',
-    (await plus.getAttribute('aria-label')) === 'Saisir un plein ou une recharge',
+    (await plus.getAttribute('aria-label')) === 'Saisir un plein, une recharge ou une dépense',
   )
   const labels = await tabs.allInnerTexts()
   check('nav : Admin absent de la barre', !labels.some((l) => /admin/i.test(l)))
@@ -308,7 +308,7 @@ let createdTestFillup = false
   check('saisie : segs ≥ 48 px', heights.minSeg >= 47.5, `min=${heights.minSeg}`)
 
   // Énergie carburant si le véhicule est bi-énergie
-  const fuelChip = page.locator('.page-modal .chips .chip', { hasText: 'Carburant' })
+  const fuelChip = page.locator('.page-modal .entry-kind button', { hasText: 'Carburant' })
   if (await fuelChip.count()) await fuelChip.first().click()
   await page.waitForTimeout(300)
 

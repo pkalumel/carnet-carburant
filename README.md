@@ -3,6 +3,7 @@
 Application web installable (PWA) pour suivre les pleins de carburant de la famille :
 plusieurs véhicules, plusieurs utilisateurs, photos de la pompe, saisie hors ligne,
 historique et statistiques (consommation L/100 km, coût mensuel, prix du litre).
+Les autres dépenses (entretien, pneus, assurance…) donnent le coût réel de chaque voiture.
 
 ## Fonctionnement
 
@@ -12,6 +13,8 @@ historique et statistiques (consommation L/100 km, coût mensuel, prix du litre)
 - **Hors ligne** : chaque saisie (photo comprise) est gardée sur le téléphone
   jusqu'à ce que le serveur la confirme. Sans réseau, elle part au retour de la
   connexion.
+- **Autres dépenses** : le bouton « + » enregistre aussi entretien, pneus, assurance…
+  Avec le prix d'achat (facultatif), les stats montrent le coût tout compris.
 - **Consommation** : calculée entre deux pleins *complets* avec kilométrage relevé ;
   les pleins partiels intermédiaires sont correctement comptés.
 
@@ -43,7 +46,8 @@ Chacun ne voit que ses propres véhicules et ceux qu'on a partagés avec lui :
 | | Propriétaire | Invité |
 |---|---|---|
 | Véhicule | voir, modifier, supprimer, partager | voir |
-| Pleins et recharges | tout voir, ajouter, modifier, supprimer | tout voir, ajouter ; modifier et supprimer les siens |
+| Prix d'achat | voir, modifier | ne voit rien |
+| Pleins, recharges et dépenses | tout voir, ajouter, modifier, supprimer | tout voir, ajouter ; modifier et supprimer les siens |
 
 1. Crée ton compte depuis l'écran de connexion de l'app
    (« Première fois ? Créer un compte »), puis ajoute tes véhicules.
@@ -97,7 +101,8 @@ supabase/functions/     # invitations et gestion des comptes
 src/lib/db.ts           # accès aux données + bascule hors ligne
 src/lib/outbox.ts       # saisies gardées sur le téléphone jusqu'à confirmation
 src/lib/sync.ts         # envoi des saisies en attente, pannes et refus
-src/lib/stats.ts        # calculs de consommation et de coûts
+src/lib/stats.ts        # calculs de consommation et de montants payés
+src/lib/cost.ts         # coût réel d'une voiture, réparti dans le temps
 src/lib/odometer.ts     # repères du compteur pendant la saisie
 src/components/         # écrans : connexion, saisie, historique, stats
 ```

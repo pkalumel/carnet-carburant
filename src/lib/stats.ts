@@ -1,4 +1,4 @@
-import type { Energy, Fillup } from './types'
+import type { Energy, Expense, Fillup } from './types'
 
 export interface ConsoPoint {
   date: string // ISO du plein complet qui clôt la période
@@ -63,15 +63,17 @@ export interface MonthCostByVehicle {
   total: number
 }
 
-export function monthlyCostsByVehicle(fillups: Fillup[]): MonthCostByVehicle[] {
+/** Montants payés, au mois du paiement : une assurance annuelle n'est pas étalée ici */
+export function monthlyCostsByVehicle(fillups: Fillup[], expenses: Expense[] = []): MonthCostByVehicle[] {
   const map = new Map<string, Record<string, number>>()
-  for (const f of fillups) {
-    if (f.is_draft || f.total_price == null) continue
-    const month = f.filled_at.slice(0, 7)
+  const add = (vehicleId: string, month: string, amount: number) => {
     const totals = map.get(month) ?? {}
-    totals[f.vehicle_id] = (totals[f.vehicle_id] ?? 0) + f.total_price
+    totals[vehicleId] = (totals[vehicleId] ?? 0) + amount
     map.set(month, totals)
   }
+  for (const f of fillups)
+    if (!f.is_draft && f.total_price != null) add(f.vehicle_id, f.filled_at.slice(0, 7), f.total_price)
+  for (const e of expenses) add(e.vehicle_id, e.spent_on.slice(0, 7), e.amount)
   return [...map.entries()]
     .map(([month, totals]) => ({
       month,

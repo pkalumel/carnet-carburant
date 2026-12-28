@@ -1,13 +1,15 @@
 # Product Context
 
-Last updated: 2026-08-30
+Last updated: 2026-12-28
 
 ## Product
 
 Carbuvolt — PWA familiale installable (mobile d'abord) de suivi des pleins de
 carburant **et des recharges électriques** : plusieurs véhicules, plusieurs
 utilisateurs, photos de pompe, saisie hors ligne, historique partagé et
-statistiques (L/100 km, kWh/100 km, coût mensuel, coût au km, prix unitaire).
+statistiques (L/100 km, kWh/100 km, coût mensuel, prix unitaire). Les **autres
+dépenses** (entretien, pneus, assurance…) et le prix d'achat donnent le coût réel
+de chaque voiture, par mois et au km.
 Résultat visé : enregistrer une opération en moins de 10 secondes à la pompe
 (au pire une photo) et en tirer des chiffres fiables pour la famille —
 notamment pour éclairer un éventuel changement de véhicule.
@@ -30,6 +32,7 @@ Personas documentés dans `docs/SPECIFICATIONS.md` §2 :
   photo « à compléter ».
 - Connaître la consommation réelle (entre pleins/charges complets) et les coûts
   (mois, km, unité) par véhicule et pour le foyer.
+- Savoir ce que coûte une voiture tout compris, sur une durée choisie.
 - Tracer qui a saisi quoi (auteur, lieu, photo) sur les véhicules partagés.
 
 ## Business goals
@@ -56,6 +59,8 @@ Personas documentés dans `docs/SPECIFICATIONS.md` §2 :
   (partiels absorbés dans la période, brouillons exclus) — `src/lib/stats.ts`.
 - Recharge domicile estimée par % de batterie (kWh = capacité × Δ%, coût au
   tarif maison, marquage `liters_estimated`) — `src/lib/entryModel.ts`.
+- Coût réel d'une voiture : montants payés d'un côté, coût réparti dans le temps de
+  l'autre (`spread_months`, perte de valeur) — `src/lib/cost.ts`.
 - Partage de véhicules par invitation (RLS propriétaire/invité, fonction edge
   `invite-guest`) — migration `20260822120000_partage_invites.sql`.
 
@@ -92,8 +97,8 @@ Principes observés dans le code et les décisions récentes :
 ## Data and trust
 
 - Sensitive or regulated data: emails des membres, géolocalisation des saisies
-  (lat/lng/lieu, retirable à la saisie), photos de pompe (bucket privé, URLs
-  signées 1 h).
+  (lat/lng/lieu, retirable à la saisie), photos de pompe et de factures (bucket
+  privé, URLs signées 1 h), prix d'achat (lisible du seul propriétaire).
 - Auditability requirements: auteur (`created_by`, `created_by_email`) sur
   chaque saisie ; seuls le propriétaire du véhicule ou l'auteur modifient.
 - Values that may be inferred or estimated: kWh et coût des recharges domicile

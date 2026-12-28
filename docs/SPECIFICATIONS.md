@@ -20,6 +20,7 @@
 | Front | React + Vite + TypeScript |
 | Backend | Supabase (PostgreSQL + Auth + Storage + fonctions edge) |
 | Énergies | Carburant (litres) et électricité (kWh), selon le carburant du véhicule ; un hybride rechargeable enregistre les deux |
+| Autres dépenses | Entretien, pneus, réparation, assurance, taxes, contrôle technique, parking et péages, autre ; prix d'achat et revente estimée en option |
 | Partage | Chaque véhicule appartient à un utilisateur ; le propriétaire **invite** d'autres personnes par e-mail (RLS propriétaire/invité, voir §6) |
 | Hors ligne | Création de saisies (photo comprise) en file d'attente locale, synchronisation automatique |
 | Unités | €, litres, kWh, kilomètres — conso en L/100 km et kWh/100 km |
@@ -84,11 +85,12 @@ graph LR
       UC9["UC9 — S'authentifier"]
       UC10["UC10 — Synchronisation hors ligne"]
       UC11["UC11 — Console d'administration"]
+      UC12["UC12 — Saisir une autre dépense"]
     end
 
     SB[("Supabase<br/>DB · Auth · Storage · Edge")]
 
-    P1 --> UC1 & UC2 & UC4 & UC5 & UC6 & UC7 & UC8 & UC11
+    P1 --> UC1 & UC2 & UC4 & UC5 & UC6 & UC7 & UC8 & UC11 & UC12
     P2 --> UC3
     P3 --> UC1
     P1 & P2 & P3 --> UC9
@@ -131,7 +133,8 @@ graph LR
 
 ### UC5 — Consulter / modifier l'historique
 Liste antichronologique groupée par mois (tableau sur desktop), filtrable par
-véhicule (sélecteur global) et par énergie (Tous / Carburant / Recharges).
+véhicule (sélecteur global) et par type (Tous / Carburant / Recharges / Dépenses).
+Une autre dépense (UC12) y figure au jour du paiement, pour le montant payé.
 Chaque ligne : date, véhicule, litres ou kWh, prix, €/L ou €/kWh, kilométrage,
 conso de la période close, lieu, auteur, badges (« ⚡ Recharge »,
 « À compléter », « Estimé », « Partiel·le », « En attente », « Refusée »), vignette photo.
@@ -143,10 +146,20 @@ synchronisée demande d'être en ligne. Un invité ne modifie ou ne supprime que
 **ses** saisies.
 
 ### UC6 — Consulter les statistiques
-- **Par véhicule** : conso pondérée et par période (L/100 et/ou kWh/100), coût
+- **Coût de la voiture** (`src/lib/cost.ts`) : tout compris, par mois, au km et par
+  poste (carburant et recharges, perte de valeur, chaque catégorie de dépense).
+  Une dépense répartie compte pour la part de ses mois comprise dans la période,
+  même payée avant ; la perte de valeur se répartit par jour entre l'achat et la
+  revente. Le total se divise par la durée réellement saisie. Pas de coût par mois
+  avant 30 jours de saisies, ni de coût au km sans deux relevés de compteur à
+  30 jours d'écart ; les kilomètres de la période suivent le rythme de ces relevés.
+  Avec « Tous », les coûts mensuels s'additionnent.
+- **Montants payés** : « Dépense par mois » et « Total dépensé » comptent pleins,
+  recharges et autres dépenses au jour du paiement, sans étalement.
+- **Par véhicule** : conso pondérée et par période (L/100 et/ou kWh/100), énergie
   au km (énergies additionnées pour un hybride), total dépensé, prix unitaire
   moyen (saisies dont le prix est connu), courbes de conso et de prix, dépense mensuelle.
-- **Tous véhicules** : dépense mensuelle ventilée par véhicule ; coût au km =
+- **Tous véhicules** : dépense mensuelle ventilée par véhicule ; énergie au km =
   coûts réunis divisés par kilomètres réunis.
 - **Règles métier centrales** : la consommation se calcule **entre deux
   pleins/charges complets munis d'un kilométrage**, par énergie ; les volumes
@@ -159,7 +172,9 @@ Ajouter (nom + plaque), puis en édition : carburant (Essence, Diesel, E85,
 GPL, Hybride, Hybride rechargeable, Électrique — détermine les énergies
 saisissables), et si l'électrique est possible : **tarif maison (€/kWh)** et
 **capacité utile de la batterie (kWh)** — les deux paramètres du mode
-« À domicile ». Suppression avec confirmation par frappe du nom (supprime
+« À domicile ». En option, **prix payé, date d'achat, revente estimée et date de
+revente** : la perte de valeur entre dans le coût de la voiture (UC6). Seul le
+propriétaire voit ces quatre chiffres. Suppression avec confirmation par frappe du nom (supprime
 aussi les saisies). Seul le propriétaire modifie son véhicule.
 
 ### UC8 — Partager un véhicule
@@ -167,7 +182,7 @@ aussi les saisies). Seul le propriétaire modifie son véhicule.
 |---|---|
 | **Acteur** | Propriétaire (invitation/révocation), invité (acceptation implicite) |
 | **Scénario nominal** | 1. Réglages → Partage · 2. Saisir l'e-mail de l'invité et cocher les véhicules · 3. La fonction edge `invite-guest` crée le partage et envoie l'invitation (compte existant : partage immédiat ; sinon lien d'inscription vers `SetPasswordScreen`) · 4. À la première connexion, `claim_shares()` rattache les partages en attente au compte |
-| **Droits de l'invité** | Voit les véhicules partagés et **tout leur historique** ; ajoute des saisies ; ne modifie/supprime que les siennes ; ne touche jamais aux véhicules. Garanti par RLS côté serveur (§6) |
+| **Droits de l'invité** | Voit les véhicules partagés et **tout leur historique**, autres dépenses comprises, mais pas le prix d'achat ; ajoute des saisies ; ne modifie/supprime que les siennes ; ne touche jamais aux véhicules. Garanti par RLS côté serveur (§6) |
 | **Révocation** | Le propriétaire révoque, ou l'invité quitte le partage |
 
 ### UC9 — S'authentifier
@@ -222,6 +237,14 @@ pleins, actions dont la suppression de compte en cascade), santé du service,
 journal d'usage des API externes sur 7 jours (`api_log`). Un invité y figure
 avec les véhicules partagés avec lui et les saisies qu'il a encodées ; il est
 « actif » s'il a encodé une saisie dans les 30 derniers jours.
+
+### UC12 — Saisir une autre dépense
+| | |
+|---|---|
+| **Acteur** | Propriétaire ou invité du véhicule |
+| **Scénario nominal** | 1. « + », puis **Dépense** dans le choix du type (Carburant / Recharge / Dépense) · 2. **Catégorie**, **montant** et **date** (aujourd'hui d'office) · 3. « Répartir sur » : en une fois, 3 mois, 6 mois, 1 an ou 2 ans ; 1 an proposé pour assurance, taxes et contrôle technique, avec le montant par mois affiché · 4. Compteur, notes et photo de la facture facultatifs · 5. Enregistrer |
+| **Alternatives** | Hors ligne ou refus du serveur → comme un plein (UC10) · Catégorie ou montant manquant → message sous le champ |
+| **Postconditions** | Montant payé visible dans l'historique et le mois ; montant réparti dans le coût de la voiture (UC6) |
 
 ---
 
@@ -339,6 +362,8 @@ erDiagram
     AUTH_USERS ||--o{ FILLUPS : "a créé"
     AUTH_USERS ||--o| ADMINS : "peut être"
     VEHICLES ||--o{ FILLUPS : "reçoit"
+    VEHICLES ||--o{ EXPENSES : "coûte"
+    VEHICLES ||--o| VEHICLE_PURCHASES : "a été acheté"
     VEHICLES ||--o{ VEHICLE_SHARES : "est partagé via"
     AUTH_USERS ||--o{ VEHICLE_SHARES : "invite / est invité"
 
@@ -374,6 +399,26 @@ erDiagram
         uuid created_by FK
         text created_by_email
     }
+    EXPENSES {
+        uuid id PK
+        uuid vehicle_id FK
+        date spent_on "jour du paiement"
+        text category "maintenance | tires | repair | insurance | tax | inspection | parking | other"
+        numeric amount "montant payé"
+        smallint spread_months "mois couverts, null = en une fois"
+        int odometer_km "nullable"
+        text notes
+        text photo_path "facture, bucket pump-photos"
+        uuid created_by FK
+        text created_by_email
+    }
+    VEHICLE_PURCHASES {
+        uuid vehicle_id PK "propriétaire uniquement"
+        numeric price
+        date bought_on
+        numeric resale_value "estimée"
+        date resale_on "prévue"
+    }
     VEHICLE_SHARES {
         uuid id PK
         uuid vehicle_id FK
@@ -408,7 +453,8 @@ bi-énergie, leurs km étant partagés entre énergies) ; % après ≤ % avant
 (**bloquant**).
 
 **Sécurité** : RLS sur toutes les tables. Véhicules : lecture propriétaire ou
-invité, écriture propriétaire uniquement. Saisies : lecture/ajout propriétaire
+invité, écriture propriétaire uniquement. `vehicle_purchases` : propriétaire
+uniquement, en lecture comme en écriture. Saisies et autres dépenses : lecture/ajout propriétaire
 ou invité, modification/suppression propriétaire du véhicule ou auteur de la
 saisie. `vehicle_shares` : écritures uniquement via fonctions
 `SECURITY DEFINER` (`invite_guest`, `claim_shares`). `admins` : RLS sans
