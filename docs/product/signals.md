@@ -24,6 +24,8 @@ Record observations before turning them into features. Keep evidence, interpreta
 
 | S11 | 2026-12-29 | Comparaison avec Fuelio, Spritmonitor et Drivvo (demandée par Patrick), essais sur une copie | Un plein oublié, ou pris en photo et pas encore complété ; une voiture électrique jamais chargée à 100 % | 6,5 L/100 réels affichés 3,3 sur la période du plein manquant ; aucune consommation pour des charges notées « Partielle », même avec les % saisis | Connaître la consommation réelle | Chaque oubli ou photo en attente ; chaque charge partielle | Statistiques fausses ou absentes sans explication | Haute (reproduit) ; fréquence réelle inconnue | `features/2026-12-29-consommation-juste` |
 
+| S12 | 2026-12-29 | Comparaison avec les meilleures applications, puis choix de Patrick | Photo prise à la pompe, chiffres recopiés plus tard | Lire automatiquement la photo, avec la lecture gratuite sur le téléphone plutôt qu'un service payant | Enregistrer sans recopier | Chaque photo prise | Brouillons qui traînent, consommation en attente | Moyenne (demande de l'utilisateur principal ; peu de photos prises jusqu'ici) | `features/2026-12-29-lecture-photo` |
+
 ## Review notes
 
 ### 2026-08-30

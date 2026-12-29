@@ -6,6 +6,7 @@ import {
 import { fmtEur, fmtKm, fmtKwh, fmtPricePerKwh, fmtPricePerL, parseDecimal } from '../lib/format'
 import { odometerHints } from '../lib/odometer'
 import { checkFillup } from '../lib/plausibility'
+import type { ReadNote } from '../lib/photoReading'
 import { editField, emptyTriangle, triangleValues, type Triangle } from '../lib/triangle'
 import { energiesFor, type Energy, type Fillup, type Vehicle } from '../lib/types'
 
@@ -178,6 +179,17 @@ export function useEntryState({ vehicle, energy, fillups, initial = null, dateSt
     setErrors((p) => (p[field] ? { ...p, [field]: undefined } : p))
   }
 
+  /** Chiffres lus sur la photo : ne remplit que les champs encore vides */
+  function fillFromPhoto(volume: string | null, total: string | null) {
+    setTriangle((t) => {
+      let next = t
+      if (volume != null && t.volume === '') next = editField(next, 'volume', volume)
+      if (total != null && t.total === '') next = editField(next, 'total', total)
+      return next
+    })
+    setErrors({})
+  }
+
   function setMode(m: Exclude<EntryMode, 'fuel'>) {
     setChargeMode(m)
     setErrors({})
@@ -240,6 +252,7 @@ export function useEntryState({ vehicle, energy, fillups, initial = null, dateSt
     setMode,
     triangle,
     editTriangle,
+    fillFromPhoto,
     vals,
     before,
     setBefore,
@@ -496,6 +509,15 @@ export function EntryFields({ state }: { state: EntryState }) {
         </div>
       ))}
     </>
+  )
+}
+
+/** Résultat de la lecture automatique de la photo jointe */
+export function PhotoReadNote({ note }: { note: ReadNote | null }) {
+  return (
+    <div role="status">
+      {note && <p className={note.kind === 'warn' ? 'photo-note field-warn' : 'photo-note'}>{note.text}</p>}
+    </div>
   )
 }
 

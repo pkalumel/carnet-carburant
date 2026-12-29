@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { fillupStatus } from '../lib/completeness'
-import { deleteExpense, deleteFillup, updateFillup } from '../lib/db'
+import { deleteExpense, deleteFillup, downloadPhoto, updateFillup } from '../lib/db'
 import { categoryLabel, dayToDate, spreadLabel, totalExpenses } from '../lib/expenses'
 import { downscalePhoto } from '../lib/image'
 import {
@@ -10,10 +10,11 @@ import {
 import { mapsUrl } from '../lib/geo'
 import { consumptionSeries, summarize, type ConsoPoint } from '../lib/stats'
 import { Meter } from './chartKit'
-import { EntryFields, MissedBefore, PartialHint, PctFieldsOptional, useEntryState } from './EntryFields'
+import { EntryFields, MissedBefore, PartialHint, PctFieldsOptional, PhotoReadNote, useEntryState } from './EntryFields'
 import ExpenseForm from './ExpenseForm'
 import { energiesFor, type Energy, type Expense, type Fillup, type Vehicle } from '../lib/types'
 import { usePhoto } from '../lib/usePhoto'
+import { usePhotoReading, type PhotoSource } from '../lib/usePhotoReading'
 import { AttachIcon, BoltIcon, ClockIcon, PinIcon, PumpIcon, SaveIcon, TrashIcon, WrenchIcon, XIcon } from './icons'
 
 interface Props {
@@ -143,6 +144,22 @@ function Editor({
   // avertissement, plus jamais bloquant)
   const entry = useEntryState({ vehicle, energy, fillups: allFillups, initial: fillup, dateStr })
 
+  // La photo du brouillon (ou celle qu'on vient de joindre) remplit les champs
+  // encore vides. Une saisie déjà complète n'est jamais relue.
+  const { localPhoto, photo_path: photoPath } = fillup
+  let photoSource: PhotoSource | null = null
+  if (newPhoto)
+    photoSource = {
+      key: `${newPhoto.name}:${newPhoto.size}:${newPhoto.lastModified}`,
+      load: () => downscalePhoto(newPhoto),
+    }
+  else if (localPhoto || photoPath)
+    photoSource = {
+      key: fillup.id,
+      load: async () => localPhoto ?? (photoPath ? downloadPhoto(photoPath) : null),
+    }
+  const readNote = usePhotoReading(photoSource, { entry, energy, vehicleId, fillups: allFillups })
+
   async function submit(e: FormEvent) {
     e.preventDefault()
     if (!entry.validate()) {
@@ -259,6 +276,7 @@ function Editor({
           </div>
         </div>
       )}
+      <PhotoReadNote note={readNote} />
       <EntryFields state={entry} />
       {(vehicles.length > 1 || !vehicle) && (
         <div className="field">

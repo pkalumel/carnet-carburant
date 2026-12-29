@@ -1468,6 +1468,16 @@ html, body { overscroll-behavior-y: none; }
 }
 .warn-btn:active { transform: scale(0.97); }
 
+/* Résultat de la lecture automatique de la photo */
+.photo-note {
+  margin: 10px 0 14px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--ink-80);
+}
+.photo-note.field-warn { font-size: 13px; color: var(--ink); }
+
 /* Vignette de la photo jointe dans le bouton de saisie */
 .photo-mini {
   width: 56px;

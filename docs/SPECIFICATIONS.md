@@ -103,7 +103,7 @@ graph LR
 |---|---|
 | **Acteur** | Propriétaire ou invité du véhicule |
 | **Préconditions** | Connecté ; au moins un véhicule |
-| **Scénario nominal** | 1. Bouton « + » central (depuis n'importe quel onglet) → la saisie s'ouvre en **écran plein cadre** (en-tête fixe ✕ + titre ; le clavier n'apparaît qu'au premier tap sur un champ) · 2. Véhicule et énergie présélectionnés · 3. Saisir **litres** et **prix total** — le prix au litre s'affiche en ligne calculée, jamais saisi · 4. **Kilométrage** : champ vide, dernier relevé rappelé dessous ; un toucher reprend le compteur du même arrêt (l'autre énergie saisie moins de 2 h avant) ou une estimation « à corriger » (dernier relevé + trajet habituel) · 5. « Plein complet » présélectionné (mémorisé par énergie) · 6. Photo/notes/date/lieu dans les sections repliées ou automatiques · 7. Enregistrer (bouton collant en bas) |
+| **Scénario nominal** | 1. Bouton « + » central (depuis n'importe quel onglet) → la saisie s'ouvre en **écran plein cadre** (en-tête fixe ✕ + titre ; le clavier n'apparaît qu'au premier tap sur un champ) · 2. Véhicule et énergie présélectionnés · 3. Saisir **litres** et **prix total** — le prix au litre s'affiche en ligne calculée, jamais saisi · 4. **Kilométrage** : champ vide, dernier relevé rappelé dessous ; un toucher reprend le compteur du même arrêt (l'autre énergie saisie moins de 2 h avant) ou une estimation « à corriger » (dernier relevé + trajet habituel) · 5. « Plein complet » présélectionné (mémorisé par énergie) · 6. Photo/notes/date/lieu dans les sections repliées ou automatiques ; une photo jointe remplit les litres et le prix encore vides (UC4) · 7. Enregistrer (bouton collant en bas) |
 | **Alternatives** | 3a. Donnée requise manquante → bouton secondaire **« Enregistrer et compléter plus tard »** (brouillon « À compléter ») · 6a. Un plein précédent n'a pas été saisi → « J'ai oublié un plein avant » dans « Photo et détails », ou directement depuis l'avertissement de conso trop basse · 7a. Hors ligne, réseau lent ou refus du serveur → la saisie reste sur le téléphone (UC10) |
 | **Postconditions** | Saisie visible par le propriétaire et les invités du véhicule, comptée dans les stats |
 
@@ -129,7 +129,8 @@ graph LR
 |---|---|
 | **Acteur** | Tout membre ayant accès au véhicule (pas forcément l'auteur) |
 | **Préconditions** | Un brouillon existe ; être en ligne, sauf s'il attend encore sur ce téléphone |
-| **Scénario nominal** | 1. Accueil (carte « À compléter ») ou historique (bandeau) · 2. Ouvrir le brouillon — photo affichée au-dessus du formulaire · 3. Le même formulaire adaptatif que la création (3 champs par mode, y compris le mode % pour une recharge domicile) · 4. Enregistrer → statut définitif |
+| **Scénario nominal** | 1. Accueil (carte « À compléter ») ou historique (bandeau) · 2. Ouvrir le brouillon — photo affichée au-dessus du formulaire · 3. Les litres ou kWh et le prix se remplissent d'après la photo, lue sur le téléphone ; le conducteur les compare avec elle · 4. Le même formulaire adaptatif que la création (3 champs par mode, y compris le mode % pour une recharge domicile) · 5. Enregistrer → statut définitif |
+| **Alternatives** | 3a. Chiffres non reconnus, ou qui ne concordent pas entre eux ni avec le prix habituel du véhicule → rien n'est rempli, recopie à la main · 3b. Autre devise → seul le volume est repris · 3c. Lecture désactivée (Réglages → Lecture des photos) ou recharge en % à domicile → pas de lecture |
 
 ### UC5 — Consulter / modifier l'historique
 Liste antichronologique groupée par mois (tableau sur desktop), filtrable par
@@ -480,10 +481,10 @@ policy (table invisible via l'API). Bucket photos privé (URLs signées 1 h).
 |---|---|
 | Hors ligne | L'app se charge sans réseau (service worker) ; création de saisies hors ligne ; consultation du dernier état connu (cache IndexedDB) |
 | Compatibilité | Le client tolère une base en retard de migration : replis « colonne absente » sur insert et update ; défauts appliqués à la relecture (cache et outbox non versionnés) |
-| Performance | Bundle initial ≈ 420 kB (stats à la demande) ; photos compressées ≤ 1600 px avant envoi |
+| Performance | Bundle initial ≈ 420 kB (stats à la demande) ; photos compressées ≤ 1600 px avant envoi ; lecteur de photos (15 Mo) téléchargé à la première lecture, puis gardé sur l'appareil |
 | Accessibilité | Contrastes WCAG AA ; cibles tactiles ≥ 44 px ; focus visible ; `prefers-reduced-motion` ; libellés partout — vérifiés par `scripts/verify-ux.mjs` |
 | Ergonomie mobile | 3 champs max par parcours ; saisie et édition en écran plein cadre (en-tête fixe, jamais de clavier automatique) ; claviers numériques ; virgule ou point ; thème clair/sombre (système ou forcé) ; saisie à une main |
 | Fiabilité | Synchronisation idempotente (id fixes, doublon 23505 toléré) ; suppression optimiste avec « Annuler » (6 s) |
-| Vie privée | Lieu retirable à la saisie ; aucune analytics client ; photos en bucket privé |
+| Vie privée | Lieu retirable à la saisie ; aucune analytics client ; photos en bucket privé, lues sur le téléphone sans service extérieur |
 | Coût | Gratuit à l'échelle familiale (Supabase free tier, Vercel hobby) ; usage des API externes (géocodage Nominatim) journalisé dans `api_log` |
 | Limite connue | La **modification** d'une saisie déjà synchronisée exige d'être en ligne ; la **création** et la **suppression** fonctionnent hors ligne |

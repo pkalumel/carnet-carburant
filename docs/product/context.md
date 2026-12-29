@@ -54,7 +54,8 @@ Personas documentés dans `docs/SPECIFICATIONS.md` §2 :
   (outbox IndexedDB), synchronisation idempotente, refus corrigibles —
   `src/lib/outbox.ts`, `src/lib/sync.ts`.
 - Capture rapide photo → brouillon « À compléter » → complétion depuis
-  l'historique — `QuickCapture.tsx`, `History.tsx`.
+  l'historique — `QuickCapture.tsx`, `History.tsx`. Les chiffres se lisent sur la
+  photo, sur le téléphone, et restent à vérifier — `src/lib/ocr/`.
 - Calcul de consommation entre pleins complets munis d'un kilométrage, ou charges
   partielles au % connu (partiels absorbés dans la période ; une période où une saisie
   manque ou attend n'est pas calculée) — `src/lib/stats.ts`.

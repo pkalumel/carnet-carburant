@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { supabase } from '../lib/supabase'
 import { useTheme, type ThemePref } from '../lib/theme'
 import { categoryLabel, dayToDate } from '../lib/expenses'
+import { photoReadingOn, setPhotoReading } from '../lib/photoReading'
 import type { Expense, Fillup, Purchase, Vehicle } from '../lib/types'
 import VehicleManager from './VehicleManager'
 import ShareManager from './ShareManager'
@@ -73,6 +74,7 @@ function buildCsv(fillups: Fillup[], expenses: Expense[], vehicles: Vehicle[]): 
 
 export default function Settings({ vehicles, fillups, expenses, purchases, userId, userEmail, isAdmin, onOpenAdmin, onChanged, showToast }: Props) {
   const [theme, setTheme] = useTheme()
+  const [readPhotos, setReadPhotos] = useState(photoReadingOn)
   const [newPassword, setNewPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const realCount = fillups.filter((f) => !f.is_draft).length + expenses.length
@@ -144,6 +146,34 @@ export default function Settings({ vehicles, fillups, expenses, purchases, userI
         </div>
         <p className="settings-note" style={{ marginTop: 10, marginBottom: 0 }}>
           « Auto » suit le réglage clair/sombre du téléphone.
+        </p>
+      </section>
+
+      <section className="card">
+        <h2>Lecture des photos</h2>
+        <div className="seg" role="radiogroup" aria-label="Lecture des photos">
+          {(
+            [
+              [true, 'Automatique'],
+              [false, 'Désactivée'],
+            ] as [boolean, string][]
+          ).map(([on, label]) => (
+            <button
+              key={label}
+              className={readPhotos === on ? 'active' : ''}
+              onClick={() => {
+                setPhotoReading(on)
+                setReadPhotos(on)
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <p className="settings-note" style={{ marginTop: 10, marginBottom: 0 }}>
+          Les litres ou kWh et le prix se remplissent d’après la photo de la pompe, de la borne ou du
+          ticket. La lecture se fait sur ce téléphone, aucun service extérieur ne reçoit la photo. Le
+          lecteur se télécharge au premier usage (15 Mo).
         </p>
       </section>
 

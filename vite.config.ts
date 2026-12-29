@@ -3,6 +3,8 @@ import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 
 export default defineConfig({
+  // le lecteur de photos (src/lib/ocr) tourne dans un worker qui importe des modules
+  worker: { format: 'es' },
   plugins: [
     react(),
     VitePWA({
@@ -41,6 +43,8 @@ export default defineConfig({
       },
       workbox: {
         navigateFallback: 'index.html',
+        // 15 Mo : le lecteur de photos se télécharge à la première lecture, pas à l'installation
+        globIgnores: ['**/*.wasm', '**/*.onnx'],
       },
     }),
   ],

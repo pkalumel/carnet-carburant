@@ -274,3 +274,9 @@ export async function getPhotoUrl(path: string): Promise<string | null> {
   urlCache.set(path, data.signedUrl)
   return data.signedUrl
 }
+
+/** Contenu de la photo stockée ; null si elle est inaccessible */
+export async function downloadPhoto(path: string): Promise<Blob | null> {
+  const { data } = await supabase.storage.from(BUCKET).download(path)
+  return data
+}

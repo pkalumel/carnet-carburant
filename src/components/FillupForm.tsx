@@ -5,7 +5,8 @@ import { fmtDateTime, toLocalInputValue } from '../lib/format'
 import { captureLocation, reverseGeocode, type GeoPoint } from '../lib/geo'
 import type { SaveStatus } from '../lib/sync'
 import { energiesFor, type Energy, type Fillup, type Vehicle } from '../lib/types'
-import { EntryFields, MissedBefore, PartialHint, PctFieldsOptional, useEntryState } from './EntryFields'
+import { usePhotoReading } from '../lib/usePhotoReading'
+import { EntryFields, MissedBefore, PartialHint, PctFieldsOptional, PhotoReadNote, useEntryState } from './EntryFields'
 import KindPicker from './KindPicker'
 import { LAST_VEHICLE_KEY } from './QuickCapture'
 import { AttachIcon, PinIcon, SaveIcon, XIcon } from './icons'
@@ -110,6 +111,12 @@ export default function FillupForm({ vehicles, fillups, defaultVehicleId, defaul
   const electric = energy === 'electric'
 
   const entry = useEntryState({ vehicle, energy, fillups, dateStr })
+
+  // La photo jointe remplit les champs encore vides, à vérifier
+  const readNote = usePhotoReading(
+    photo && { key: `${photo.name}:${photo.size}:${photo.lastModified}`, load: () => downscalePhoto(photo) },
+    { entry, energy, vehicleId, fillups },
+  )
 
   // Charge partielle : le % après remplace le niveau « plein » dans le calcul de la conso
   const pctNeeded = !isFull && entry.batteryKwh != null
@@ -361,6 +368,7 @@ export default function FillupForm({ vehicles, fillups, defaultVehicleId, defaul
                 hidden
                 onChange={(e) => setPhoto(e.target.files?.[0] ?? null)}
               />
+              <PhotoReadNote note={readNote} />
             </div>
           </>
         )}

@@ -8,8 +8,9 @@ Les autres dépenses (entretien, pneus, assurance…) donnent le coût réel de 
 ## Fonctionnement
 
 - **Capture rapide** : pas le temps à la pompe ? Photographie l'écran de la pompe —
-  le plein est enregistré « à compléter », les chiffres s'encodent plus tard depuis
-  l'historique, photo sous les yeux.
+  le plein est enregistré « à compléter ». Plus tard, l'app lit les litres et le prix
+  sur la photo, et tu les vérifies avant d'enregistrer. La lecture se fait sur le
+  téléphone (lecteur de 15 Mo, téléchargé une seule fois).
 - **Hors ligne** : chaque saisie (photo comprise) est gardée sur le téléphone
   jusqu'à ce que le serveur la confirme. Sans réseau, elle part au retour de la
   connexion.
