@@ -63,7 +63,7 @@ coûte chaque voiture par mois et au km, et pourra comparer ou décider d'en cha
 
 ## Non-goals
 
-- Rappels d'entretien ou de contrôle technique (deuxième étape).
+- Rappels d'entretien ou de contrôle technique : Patrick n'en veut pas (28 décembre 2026).
 - Crédit, leasing, amortissement comptable, lecture automatique des factures.
 - Compter les dépenses dans l'activité affichée par la console d'administration.
 

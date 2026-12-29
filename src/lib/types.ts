@@ -54,6 +54,8 @@ export interface Fillup {
   battery_after_pct: number | null
   /** vrai si liters (kWh) et total_price sont estimés depuis les % de batterie */
   liters_estimated: boolean
+  /** un plein (ou une recharge) de la même énergie n'a pas été saisi avant celui-ci */
+  missed_before: boolean
   photo_path: string | null
   notes: string | null
   /** position au moment de la saisie (optionnelle) + libellé lisible */
@@ -83,6 +85,7 @@ export interface FillupInput {
   battery_before_pct: number | null
   battery_after_pct: number | null
   liters_estimated: boolean
+  missed_before: boolean
   notes: string | null
   lat: number | null
   lng: number | null

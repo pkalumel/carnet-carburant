@@ -1,40 +1,70 @@
-import type { Energy, Expense, Fillup } from './types'
+import type { Energy, Expense, Fillup, Vehicle } from './types'
 
 export interface ConsoPoint {
-  date: string // ISO du plein complet qui clôt la période
+  id: string // plein ou charge qui clôt la période
+  date: string // ISO de cette saisie
   per100: number // L/100 km (ou kWh/100 km pour l'électrique)
   km: number // distance parcourue sur la période
   liters: number // litres, ou kWh pour l'électrique
 }
 
+/** Écart de lecture toléré (en %) avant de conclure qu'une recharge manque */
+const PCT_TOLERANCE = 2
+
 /**
- * Consommations entre pleins complets successifs munis d'un kilométrage,
- * pour une énergie donnée (carburant ou recharges électriques).
- * Les litres/kWh des appoints partiels intermédiaires sont comptés dans la période.
+ * kWh que la batterie contient en moins à la charge `b` qu'à la charge `a` :
+ * ils ont servi à rouler, en plus des kWh rechargés entre les deux.
+ * Une charge complète sans niveau relevé vaut 100 %.
  */
-export function consumptionSeries(fillups: Fillup[], energy: Energy = 'fuel'): ConsoPoint[] {
+function batteryDrop(a: Fillup, b: Fillup, batteryKwh: number | null): number {
+  const [from, to] = [a.battery_after_pct, b.battery_after_pct]
+  if (batteryKwh == null || (a.is_full && b.is_full && (from == null || to == null))) return 0
+  return (batteryKwh * ((from ?? 100) - (to ?? 100))) / 100
+}
+
+/**
+ * Consommations d'UN véhicule pour une énergie, entre deux saisies dont le
+ * niveau et le kilométrage sont connus : pleins ou charges complets, et aussi
+ * charges partielles au « % après » noté quand la capacité de la batterie l'est.
+ * Les appoints partiels intermédiaires sont comptés dans la période.
+ * Une période où une saisie manque (oubliée, ou encore à compléter) n'est pas
+ * calculée : ses kilomètres sans leur énergie donneraient une conso trop basse.
+ */
+export function consumptionSeries(
+  fillups: Fillup[],
+  energy: Energy = 'fuel',
+  batteryKwh: number | null = null,
+): ConsoPoint[] {
   const chrono = fillups
-    .filter((f) => !f.is_draft && f.energy === energy)
+    .filter((f) => f.energy === energy)
     .sort((a, b) => new Date(a.filled_at).getTime() - new Date(b.filled_at).getTime())
 
   const points: ConsoPoint[] = []
-  let lastFullOdo: number | null = null
+  let start: Fillup | null = null
+  let previous: Fillup | null = null
   let liters = 0
+  let incomplete = false
   for (const f of chrono) {
+    const levelRose =
+      previous?.battery_after_pct != null &&
+      f.battery_before_pct != null &&
+      f.battery_before_pct > previous.battery_after_pct + PCT_TOLERANCE
+    if (f.is_draft || f.liters == null || f.missed_before || levelRose) incomplete = true
+    previous = f
+    if (f.is_draft) continue
     liters += f.liters ?? 0
-    if (f.is_full && f.odometer_km != null) {
-      if (lastFullOdo != null && f.odometer_km > lastFullOdo && liters > 0) {
-        const km = f.odometer_km - lastFullOdo
-        points.push({
-          date: f.filled_at,
-          per100: (liters / km) * 100,
-          km,
-          liters,
-        })
-      }
-      lastFullOdo = f.odometer_km
-      liters = 0
+    const levelKnown = f.is_full || (batteryKwh != null && f.battery_after_pct != null)
+    if (!levelKnown || f.odometer_km == null) continue
+    if (!incomplete && start?.odometer_km != null && f.odometer_km > start.odometer_km) {
+      const km = f.odometer_km - start.odometer_km
+      const used = liters + batteryDrop(start, f, batteryKwh)
+      // trajet trop court pour des % arrondis : la période continue
+      if (used <= 0) continue
+      points.push({ id: f.id, date: f.filled_at, per100: (used / km) * 100, km, liters: used })
     }
+    start = f
+    liters = 0
+    incomplete = false
   }
   return points
 }
@@ -123,11 +153,14 @@ function averageUnitPrice(fillups: Fillup[], energy: Energy): number | null {
  * valorisées à son prix moyen. Sur un hybride rechargeable, carburant et
  * électricité couvrent les mêmes kilomètres : leurs coûts au km s'additionnent.
  */
-function vehicleCost(fillups: Fillup[]): { km: number; cost: number | null } {
+function vehicleCost(
+  fillups: Fillup[],
+  batteryKwh: number | null,
+): { km: number; cost: number | null } {
   let km = 0
   let perKm: number | null = null
   for (const energy of ['fuel', 'electric'] as const) {
-    const periods = consumptionSeries(fillups, energy)
+    const periods = consumptionSeries(fillups, energy, batteryKwh)
     const energyKm = periods.reduce((s, p) => s + p.km, 0)
     if (energyKm === 0) continue
     km = Math.max(km, energyKm)
@@ -138,7 +171,11 @@ function vehicleCost(fillups: Fillup[]): { km: number; cost: number | null } {
   return { km, cost: perKm != null ? perKm * km : null }
 }
 
-export function summarize(fillups: Fillup[]): Summary {
+/** `vehicles` donne la capacité des batteries, utile aux charges partielles */
+export function summarize(
+  fillups: Fillup[],
+  vehicles: Pick<Vehicle, 'id' | 'battery_kwh'>[] = [],
+): Summary {
   const real = fillups.filter((f) => !f.is_draft)
   const totalSpent = real.reduce((s, f) => s + (f.total_price ?? 0), 0)
   // Les consommations se calculent véhicule par véhicule : enchaîner les
@@ -150,13 +187,14 @@ export function summarize(fillups: Fillup[]): Summary {
     else byVehicle.set(f.vehicle_id, [f])
   }
 
-  const perVehicle = [...byVehicle.values()].map(vehicleCost)
+  const batteryOf = (id: string) => vehicles.find((v) => v.id === id)?.battery_kwh ?? null
+  const perVehicle = [...byVehicle].map(([id, group]) => vehicleCost(group, batteryOf(id)))
 
   const forEnergy = (energy: Energy) => {
     const units = real
       .filter((f) => f.energy === energy)
       .reduce((s, f) => s + (f.liters ?? 0), 0)
-    const conso = [...byVehicle.values()].flatMap((g) => consumptionSeries(g, energy))
+    const conso = [...byVehicle].flatMap(([id, g]) => consumptionSeries(g, energy, batteryOf(id)))
     const km = conso.reduce((s, p) => s + p.km, 0)
     const trackedUnits = conso.reduce((s, p) => s + p.liters, 0)
     return {

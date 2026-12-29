@@ -22,6 +22,8 @@ Record observations before turning them into features. Keep evidence, interpreta
 
 | S10 | 2026-12-28 | Patrick, demande directe | Propriétaire de plusieurs voitures | Enregistrer aussi l'entretien, les pneus, les réparations et toutes les autres dépenses, pour « voir au final combien coûte une voiture sur une utilisation sur X temps » | Connaître le coût réel d'une voiture | Chaque facture hors énergie | Le coût affiché ne couvre que l'énergie | Haute (demande de l'utilisateur principal) | `features/2026-12-28-depenses-vehicule` |
 
+| S11 | 2026-12-29 | Comparaison avec Fuelio, Spritmonitor et Drivvo (demandée par Patrick), essais sur une copie | Un plein oublié, ou pris en photo et pas encore complété ; une voiture électrique jamais chargée à 100 % | 6,5 L/100 réels affichés 3,3 sur la période du plein manquant ; aucune consommation pour des charges notées « Partielle », même avec les % saisis | Connaître la consommation réelle | Chaque oubli ou photo en attente ; chaque charge partielle | Statistiques fausses ou absentes sans explication | Haute (reproduit) ; fréquence réelle inconnue | `features/2026-12-29-consommation-juste` |
+
 ## Review notes
 
 ### 2026-08-30

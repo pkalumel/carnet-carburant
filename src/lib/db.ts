@@ -126,6 +126,7 @@ function mergePending(outbox: PendingEntry[], rows: Fillup[]): Fillup[] {
       battery_before_pct: f.battery_before_pct ?? null,
       battery_after_pct: f.battery_after_pct ?? null,
       liters_estimated: f.liters_estimated ?? false,
+      missed_before: f.missed_before ?? false,
     }))
     .sort((a, b) => new Date(b.filled_at).getTime() - new Date(a.filled_at).getTime())
 }

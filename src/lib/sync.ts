@@ -40,7 +40,7 @@ export class ServerError extends Error {
 // ------------------------------------------------------------
 
 /** Colonnes ajoutées par migrations : retirées une à une si la base n'est pas à jour */
-const OPTIONAL_COLS = ['energy', 'battery_before_pct', 'battery_after_pct', 'liters_estimated']
+const OPTIONAL_COLS = ['energy', 'battery_before_pct', 'battery_after_pct', 'liters_estimated', 'missed_before']
 /** Colonne inconnue de l'API ou de la base — à ne pas confondre avec une valeur refusée */
 const MISSING_COLUMN = ['PGRST204', '42703']
 

@@ -1,5 +1,5 @@
 import { fmtConso, fmtConsoElec, fmtKm, fmtKwh, fmtPricePerKwh, fmtPricePerL } from './format'
-import { summarize } from './stats'
+import { consumptionSeries, summarize } from './stats'
 import type { Energy, Fillup } from './types'
 
 /**
@@ -15,6 +15,11 @@ export interface PlausibilityInput {
   unitPrice: number | null
   /** capacité utile de la batterie du véhicule, si connue */
   batteryKwh: number | null
+  /** niveaux de batterie de la saisie, si notés */
+  beforePct: number | null
+  afterPct: number | null
+  /** « plein précédent oublié » : la période n'a pas de conso à vérifier */
+  missedBefore: boolean
   /** véhicule bi-énergie (hybride rechargeable) : km partagés entre énergies */
   biEnergy: boolean
   /** date de la saisie (détection de doublon) */
@@ -33,6 +38,8 @@ export interface PlausibilityWarning {
   msg: string
   /** champ à corriger, si l'avertissement en désigne un */
   field?: 'odo' | 'volume' | 'total'
+  /** un plein précédent oublié expliquerait l'écart */
+  maybeMissed?: boolean
 }
 
 const PRICE_BOUNDS = {
@@ -53,7 +60,8 @@ const CHARGE_LOSS_FACTOR = 1.35
 export function checkFillup(input: PlausibilityInput): PlausibilityWarning[] {
   const warnings: PlausibilityWarning[] = []
   const {
-    energy, odometerKm, volume, unitPrice, batteryKwh, biEnergy, filledAt, excludeId, fillups, lastOdo, vehicleId,
+    energy, odometerKm, volume, unitPrice, batteryKwh, beforePct, afterPct, missedBefore, biEnergy, filledAt, excludeId,
+    fillups, lastOdo, vehicleId,
   } = input
 
   // Compteur identique : normal quand on enchaîne recharge et plein au même
@@ -121,8 +129,8 @@ export function checkFillup(input: PlausibilityInput): PlausibilityWarning[] {
     }
   }
 
-  // Conso implicite vs moyenne du véhicule (±40 %) — approximation sur la
-  // distance depuis le dernier relevé, suffisante pour un avertissement.
+  // Conso de la période que clôt cette saisie, comptée comme complète, vs
+  // moyenne du véhicule (±40 %).
   // Jamais sur un bi-énergie : ses km sont propulsés par les deux énergies,
   // la conso par énergie sur la distance totale varie donc avec le trajet.
   if (
@@ -131,18 +139,36 @@ export function checkFillup(input: PlausibilityInput): PlausibilityWarning[] {
     lastOdo != null &&
     odometerKm > lastOdo &&
     volume != null &&
-    volume > 0
+    volume > 0 &&
+    Number.isFinite(t)
   ) {
-    const per100 = (volume / (odometerKm - lastOdo)) * 100
-    const mine = fillups.filter((f) => f.vehicle_id === vehicleId && !f.is_draft)
-    const s = summarize(mine)
-    const avg = energy === 'electric' ? s.avgConsoElec : s.avgConso
-    if (avg != null && avg > 0 && Math.abs(per100 - avg) / avg > 0.4) {
-      const f = energy === 'electric' ? fmtConsoElec : fmtConso
+    const others = fillups.filter((f) => f.vehicle_id === vehicleId && f.id !== excludeId)
+    const entry = {
+      id: '',
+      energy,
+      filled_at: new Date(t).toISOString(),
+      odometer_km: odometerKm,
+      liters: volume,
+      is_full: true,
+      is_draft: false,
+      battery_before_pct: beforePct,
+      battery_after_pct: afterPct,
+      missed_before: missedBefore,
+    } as Fillup
+    const per100 = consumptionSeries([...others, entry], energy, batteryKwh).find((p) => p.id === '')?.per100
+    const s = summarize(others, [{ id: vehicleId, battery_kwh: batteryKwh }])
+    const electric = energy === 'electric'
+    const avg = electric ? s.avgConsoElec : s.avgConso
+    if (per100 != null && avg != null && avg > 0 && Math.abs(per100 - avg) / avg > 0.4) {
+      const f = electric ? fmtConsoElec : fmtConso
+      const maybeMissed = per100 < avg
+      const partial = electric ? 'Charge partielle' : 'Plein partiel'
+      const missed = electric ? 'recharge oubliée' : 'plein oublié'
       warnings.push({
         id: 'conso-inhabituelle',
         field: 'volume',
-        msg: `${f(per100)} estimé — inhabituel (moyenne ${f(avg)}). ${energy === 'electric' ? 'Charge' : 'Plein'} partiel${energy === 'electric' ? 'le' : ''} ?`,
+        maybeMissed,
+        msg: `${f(per100)} estimé — inhabituel (moyenne ${f(avg)}). ${partial}${maybeMissed ? `, ou ${missed} avant` : ''} ?`,
       })
     }
   }

@@ -20,6 +20,7 @@ export function fillup(o: Partial<Fillup> = {}): Fillup {
     battery_before_pct: null,
     battery_after_pct: null,
     liters_estimated: false,
+    missed_before: false,
     photo_path: null,
     notes: null,
     lat: null,

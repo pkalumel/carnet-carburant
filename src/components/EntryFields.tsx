@@ -68,6 +68,7 @@ export function useEntryState({ vehicle, energy, fillups, initial = null, dateSt
   const [before, setBefore] = useState(initial?.battery_before_pct?.toString() ?? '')
   const [after, setAfter] = useState(initial?.battery_after_pct?.toString() ?? '')
   const [odo, setOdo] = useState(initial?.odometer_km?.toString() ?? '')
+  const [missedBefore, setMissedBefore] = useState(initial?.missed_before ?? false)
   /** avertissements écartés d'un « C'est normal » — ne reviennent pas pour cette saisie */
   const [dismissed, setDismissed] = useState<Set<string>>(new Set())
   const [errors, setErrors] = useState<FieldErrors>({})
@@ -99,6 +100,7 @@ export function useEntryState({ vehicle, energy, fillups, initial = null, dateSt
     setTriangle(emptyTriangle())
     setBefore('')
     setAfter('')
+    setMissedBefore(false)
     setErrors({})
   }, [vehicleId, energy, editing])
 
@@ -135,6 +137,9 @@ export function useEntryState({ vehicle, energy, fillups, initial = null, dateSt
         // en mode domicile le €/kWh est le tarif choisi par l'utilisateur
         unitPrice: mode === 'home' ? null : vals.unit,
         batteryKwh,
+        beforePct: electric ? beforePct : null,
+        afterPct: electric ? afterPct : null,
+        missedBefore,
         biEnergy: energiesFor(vehicle?.fuel ?? null).length > 1,
         filledAt: dateStr,
         excludeId: initial?.id ?? null,
@@ -142,7 +147,7 @@ export function useEntryState({ vehicle, energy, fillups, initial = null, dateSt
         lastOdo,
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [vehicleId, vehicle?.fuel, energy, odoNum, mode, estimate?.kwh, vals.volume, vals.unit, batteryKwh, dateStr, initial?.id, fillups, lastOdo],
+    [vehicleId, vehicle?.fuel, energy, odoNum, mode, estimate?.kwh, vals.volume, vals.unit, batteryKwh, beforePct, afterPct, missedBefore, dateStr, initial?.id, fillups, lastOdo],
   ).filter((w) => !dismissed.has(w.id) && (w.id !== 'doublon' || hasData))
 
   const missing = requiredMissing(mode, {
@@ -202,7 +207,7 @@ export function useEntryState({ vehicle, energy, fillups, initial = null, dateSt
   }
 
   /** Valeurs à enregistrer (compteur compris) ; mémorise la limite de recharge */
-  function buildInput(): EntryValues & { odometer_km: number | null } {
+  function buildInput(): EntryValues & { odometer_km: number | null; missed_before: boolean } {
     if (mode === 'home' && afterPct != null && vehicleId)
       localStorage.setItem(lastAfterPctKey(vehicleId), String(Math.round(afterPct)))
     return {
@@ -215,6 +220,7 @@ export function useEntryState({ vehicle, energy, fillups, initial = null, dateSt
         homePrice,
       }),
       odometer_km: odoNum != null ? Math.round(odoNum) : null,
+      missed_before: missedBefore,
     }
   }
 
@@ -223,6 +229,7 @@ export function useEntryState({ vehicle, energy, fillups, initial = null, dateSt
     setBefore('')
     setAfter('')
     setOdo('')
+    setMissedBefore(false)
     setDismissed(new Set())
     setErrors({})
   }
@@ -250,6 +257,8 @@ export function useEntryState({ vehicle, energy, fillups, initial = null, dateSt
     lastOdo,
     sameStopOdo,
     usualOdo,
+    missedBefore,
+    setMissedBefore,
     warnings,
     dismiss: (id: string) => setDismissed((d) => new Set(d).add(id)),
     errors,
@@ -475,6 +484,11 @@ export function EntryFields({ state }: { state: EntryState }) {
                 Corriger
               </button>
             )}
+            {w.maybeMissed && (
+              <button type="button" className="warn-btn" onClick={() => s.setMissedBefore(true)}>
+                {s.electric ? 'Recharge oubliée' : 'Plein oublié'}
+              </button>
+            )}
             <button type="button" className="warn-btn" onClick={() => s.dismiss(w.id)}>
               C’est normal
             </button>
@@ -482,6 +496,45 @@ export function EntryFields({ state }: { state: EntryState }) {
         </div>
       ))}
     </>
+  )
+}
+
+/** Signale qu'une saisie manque avant celle-ci : la conso repart d'ici */
+export function MissedBefore({ state: s }: { state: EntryState }) {
+  if (s.lastOdo == null && !s.missedBefore) return null
+  return (
+    <div className="field">
+      <button
+        type="button"
+        className={s.missedBefore ? 'chip active' : 'chip'}
+        style={{ maxWidth: '100%' }}
+        aria-pressed={s.missedBefore}
+        onClick={() => s.setMissedBefore(!s.missedBefore)}
+      >
+        {s.electric ? 'J’ai oublié une recharge avant' : 'J’ai oublié un plein avant'}
+      </button>
+      {s.missedBefore && (
+        <span className="field-hint">
+          La consommation repart d’ici : la période où il manque {s.electric ? 'une recharge' : 'un plein'} n’est
+          pas comptée.
+        </span>
+      )}
+    </div>
+  )
+}
+
+/** Ce que devient la consommation après une charge ou un plein partiel */
+export function PartialHint({ state: s }: { state: EntryState }) {
+  return (
+    <span className="field-hint">
+      {!s.electric
+        ? 'La consommation se calculera au prochain plein complet.'
+        : s.batteryKwh == null
+          ? 'La consommation se calculera à la prochaine charge complète, ou dès maintenant avec la capacité de la batterie (Réglages) et le % après.'
+          : s.afterPct != null
+            ? 'La consommation se calcule avec le % de batterie et le compteur.'
+            : 'Note le % après la charge pour calculer la consommation, sinon elle attendra une charge complète.'}
+    </span>
   )
 }
 

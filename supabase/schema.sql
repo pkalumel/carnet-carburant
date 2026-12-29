@@ -39,6 +39,7 @@ create table public.fillups (
   battery_before_pct smallint check (battery_before_pct is null or battery_before_pct between 0 and 100),
   battery_after_pct  smallint check (battery_after_pct is null or battery_after_pct between 0 and 100),
   liters_estimated   boolean not null default false,  -- kWh estimés depuis les % de batterie
+  missed_before      boolean not null default false,  -- une saisie de la même énergie manque avant celle-ci
   photo_path         text,                            -- chemin dans le bucket pump-photos
   notes              text,
   lat                double precision check (lat is null or (lat between -90 and 90)),

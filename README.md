@@ -16,7 +16,9 @@ Les autres dépenses (entretien, pneus, assurance…) donnent le coût réel de 
 - **Autres dépenses** : le bouton « + » enregistre aussi entretien, pneus, assurance…
   Avec le prix d'achat (facultatif), les stats montrent le coût tout compris.
 - **Consommation** : calculée entre deux pleins *complets* avec kilométrage relevé ;
-  les pleins partiels intermédiaires sont correctement comptés.
+  les pleins partiels intermédiaires sont correctement comptés. En électrique, une
+  charge partielle suffit si le % de batterie après la charge est noté. Un plein
+  oublié, ou encore en photo à compléter, ne fausse plus le résultat.
 
 ## Mise en route (une seule fois)
 

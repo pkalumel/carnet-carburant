@@ -61,6 +61,7 @@ export default function QuickCapture({ vehicles, vehicleId, energy, userEmail, v
           battery_before_pct: null,
           battery_after_pct: null,
           liters_estimated: false,
+          missed_before: false,
           notes: null,
           lat: null,
           lng: null,

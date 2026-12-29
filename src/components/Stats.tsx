@@ -71,7 +71,7 @@ export default function Stats({ fillups, expenses, purchases, vehicles, vehicleF
     [vehicles, fillups, expenses, purchases, since],
   )
 
-  const summary = summarize(scoped)
+  const summary = summarize(scoped, vehicles)
   const totalPaid = summary.totalSpent + totalExpenses(paid)
   const singleVehicle = vehicleFilter !== 'all'
   const vehicleColor = new Map(vehicles.map((v, i) => [v.id, SERIES[i % SERIES.length]]))
@@ -105,8 +105,9 @@ export default function Stats({ fillups, expenses, purchases, vehicles, vehicleF
       tip: `${dayLabel(p.date)}\n${fmtConso(p.per100)} sur ${fmtKm(p.km)}`,
     }))
   }, [scoped, singleVehicle])
+  const battery = vehicles.find((v) => v.id === vehicleFilter)?.battery_kwh ?? null
   const consoElec = singleVehicle
-    ? consumptionSeries(scoped, 'electric').map((p) => ({
+    ? consumptionSeries(scoped, 'electric', battery).map((p) => ({
         ...p,
         label: dayLabel(p.date),
         tip: `${dayLabel(p.date)}\n${fmtConsoElec(p.per100)} sur ${fmtKm(p.km)}`,
@@ -274,7 +275,8 @@ export default function Stats({ fillups, expenses, purchases, vehicles, vehicleF
         </div>
         {summary.avgConso == null && summary.avgConsoElec == null && (
           <p className="hero-note">
-            La consommation se calcule entre deux pleins (ou charges) complets avec kilométrage relevé
+            La consommation se calcule entre deux pleins (ou charges) complets avec kilométrage relevé,
+            ou entre deux charges partielles dont le % après est noté
             {singleVehicle ? '.' : ' — choisis un véhicule en haut pour la voir.'}
           </p>
         )}
@@ -318,7 +320,7 @@ export default function Stats({ fillups, expenses, purchases, vehicles, vehicleF
         <section className="card">
           <h2>Par véhicule</h2>
           {vehicles.map((v) => {
-            const s = summarize(scoped.filter((f) => f.vehicle_id === v.id))
+            const s = summarize(scoped.filter((f) => f.vehicle_id === v.id), [v])
             const others = paid.filter((e) => e.vehicle_id === v.id)
             const consoTxt =
               [

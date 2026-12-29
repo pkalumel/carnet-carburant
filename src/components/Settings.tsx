@@ -26,7 +26,7 @@ function buildCsv(fillups: Fillup[], expenses: Expense[], vehicles: Vehicle[]): 
   const dec = (v: number | null) => (v == null ? '' : String(v).replace('.', ','))
   const esc = (s: string) => (/[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s)
   const rows = [
-    'date;vehicule;carburant;energie;litres_ou_kwh;prix_total_eur;prix_unitaire_eur;compteur_km;plein_complet;estimation;batterie_avant_pct;batterie_apres_pct;lieu;notes;auteur;depense;reparti_sur_mois',
+    'date;vehicule;carburant;energie;litres_ou_kwh;prix_total_eur;prix_unitaire_eur;compteur_km;plein_complet;estimation;batterie_avant_pct;batterie_apres_pct;lieu;notes;auteur;depense;reparti_sur_mois;oubli_avant',
     ...fillups
       .filter((f) => !f.is_draft)
       .map((f) =>
@@ -48,6 +48,7 @@ function buildCsv(fillups: Fillup[], expenses: Expense[], vehicles: Vehicle[]): 
           esc(f.created_by_email ?? ''),
           '',
           '',
+          f.missed_before ? 'oui' : 'non',
         ].join(';'),
       ),
     // mêmes colonnes : ce qui ne concerne qu'un plein reste vide
@@ -63,6 +64,7 @@ function buildCsv(fillups: Fillup[], expenses: Expense[], vehicles: Vehicle[]): 
         esc(e.created_by_email ?? ''),
         categoryLabel(e.category),
         e.spread_months ?? '',
+        '',
       ].join(';'),
     ),
   ]

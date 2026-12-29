@@ -10,7 +10,7 @@ import {
 import { mapsUrl } from '../lib/geo'
 import { consumptionSeries, summarize, type ConsoPoint } from '../lib/stats'
 import { Meter } from './chartKit'
-import { EntryFields, PctFieldsOptional, useEntryState } from './EntryFields'
+import { EntryFields, MissedBefore, PartialHint, PctFieldsOptional, useEntryState } from './EntryFields'
 import ExpenseForm from './ExpenseForm'
 import { energiesFor, type Energy, type Expense, type Fillup, type Vehicle } from '../lib/types'
 import { usePhoto } from '../lib/usePhoto'
@@ -55,6 +55,16 @@ function PendingBadge({ entry }: { entry: Fillup | Expense }) {
   return (
     <span className="pending-dot" title="En attente de synchronisation">
       <ClockIcon size={13} />
+    </span>
+  )
+}
+
+/** Une saisie manque avant celle-ci : sa période n'a pas de consommation */
+function MissedBadge({ fillup: f }: { fillup: Fillup }) {
+  if (!f.missed_before) return null
+  return (
+    <span className="badge badge-partial">
+      {f.energy === 'electric' ? 'Recharge oubliée avant' : 'Plein oublié avant'}
     </span>
   )
 }
@@ -281,8 +291,10 @@ function Editor({
             {electric ? 'Partielle' : 'Partiel'}
           </button>
         </div>
+        {!isFull && <PartialHint state={entry} />}
       </div>
       <PctFieldsOptional state={entry} />
+      <MissedBefore state={entry} />
       <label className="field">
         <span className="lbl">Notes</span>
         <input type="text" value={notes} onChange={(e) => setNotes(e.target.value)} />
@@ -575,12 +587,13 @@ export default function History({
       else byVehicle.set(f.vehicle_id, [f])
     }
     for (const [vid, group] of byVehicle) {
+      const battery = vehicles.find((v) => v.id === vid)?.battery_kwh ?? null
       for (const energy of ['fuel', 'electric'] as const) {
-        for (const p of consumptionSeries(group, energy)) map.set(`${vid}|${energy}|${p.date}`, p)
+        for (const p of consumptionSeries(group, energy, battery)) map.set(p.id, p)
       }
     }
     return map
-  }, [fillups])
+  }, [fillups, vehicles])
 
   // Agrégats par mois affiché (liste éventuellement filtrée par véhicule)
   const monthAgg = useMemo(() => {
@@ -712,7 +725,7 @@ export default function History({
               const label = monthOf(r.at)
               const showLabel = i === 0 || monthOf(visibleRows[i - 1].at) !== label
               const { f, e } = r
-              const conso = f && consoByFillup.get(`${f.vehicle_id}|${f.energy}|${f.filled_at}`)
+              const conso = f && consoByFillup.get(f.id)
               const electric = f?.energy === 'electric'
               return (
                 <Fragment key={r.id}>
@@ -778,6 +791,7 @@ export default function History({
                       {!f.is_full && !f.is_draft && (
                         <span className="badge badge-partial">{electric ? 'Partielle' : 'Partiel'}</span>
                       )}
+                      <MissedBadge fillup={f} />
                     </td>
                   </tr>
                   )}
@@ -801,7 +815,7 @@ export default function History({
           <div className="card month-card">
           {g.items.map((r) => {
         const { f, e } = r
-        const conso = f && consoByFillup.get(`${f.vehicle_id}|${f.energy}|${f.filled_at}`)
+        const conso = f && consoByFillup.get(f.id)
         const electric = f?.energy === 'electric'
         return (
           <SwipeRow
@@ -853,6 +867,7 @@ export default function History({
                   {!f.is_full && !f.is_draft && (
                     <span className="badge badge-partial">{electric ? 'Partielle' : 'Partiel'}</span>
                   )}
+                  <MissedBadge fillup={f} />
                 </div>
                 {f.is_draft ? (
                   <div className="sub" style={{ marginTop: 4 }}>

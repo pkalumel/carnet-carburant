@@ -71,6 +71,7 @@ export function pendingToFillup(p: PendingFillup): Fillup {
     battery_before_pct: input.battery_before_pct ?? null,
     battery_after_pct: input.battery_after_pct ?? null,
     liters_estimated: input.liters_estimated ?? false,
+    missed_before: input.missed_before ?? false,
     price_per_liter: ppl,
     photo_path: null,
     localPhoto: p.photo,

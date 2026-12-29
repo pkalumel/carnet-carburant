@@ -5,7 +5,7 @@ import { fmtDateTime, toLocalInputValue } from '../lib/format'
 import { captureLocation, reverseGeocode, type GeoPoint } from '../lib/geo'
 import type { SaveStatus } from '../lib/sync'
 import { energiesFor, type Energy, type Fillup, type Vehicle } from '../lib/types'
-import { EntryFields, PctFieldsOptional, useEntryState } from './EntryFields'
+import { EntryFields, MissedBefore, PartialHint, PctFieldsOptional, useEntryState } from './EntryFields'
 import KindPicker from './KindPicker'
 import { LAST_VEHICLE_KEY } from './QuickCapture'
 import { AttachIcon, PinIcon, SaveIcon, XIcon } from './icons'
@@ -110,6 +110,9 @@ export default function FillupForm({ vehicles, fillups, defaultVehicleId, defaul
   const electric = energy === 'electric'
 
   const entry = useEntryState({ vehicle, energy, fillups, dateStr })
+
+  // Charge partielle : le % après remplace le niveau « plein » dans le calcul de la conso
+  const pctNeeded = !isFull && entry.batteryKwh != null
 
   // Le dernier choix complet/partiel est mémorisé par énergie
   const storedFull = (en: Energy) => {
@@ -229,14 +232,9 @@ export default function FillupForm({ vehicles, fillups, defaultVehicleId, defaul
               {electric ? 'Partielle' : 'Partiel'}
             </button>
           </div>
-          {!isFull && (
-            <span className="field-hint">
-              {electric
-                ? 'La consommation se calculera à la prochaine charge complète.'
-                : 'La consommation se calculera au prochain plein complet.'}
-            </span>
-          )}
+          {!isFull && <PartialHint state={entry} />}
         </div>
+        {pctNeeded && <PctFieldsOptional state={entry} />}
 
         {geo && !geoOff && (
           <div className="geo-line">
@@ -324,9 +322,10 @@ export default function FillupForm({ vehicles, fillups, defaultVehicleId, defaul
           </svg>
         </button>
 
+        {(showMore || entry.missedBefore) && <MissedBefore state={entry} />}
         {showMore && (
           <>
-            <PctFieldsOptional state={entry} />
+            {!pctNeeded && <PctFieldsOptional state={entry} />}
             <label className="field">
               <span className="lbl">Notes (optionnel)</span>
               <input

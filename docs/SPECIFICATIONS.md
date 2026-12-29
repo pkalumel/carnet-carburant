@@ -7,8 +7,8 @@
 >
 > Production : <https://carnet-carburant.vercel.app> · Code : `github.com/pkalumel/carnet-carburant`
 >
-> Dernière mise à jour : 28 décembre 2026 (saisies gardées sur le téléphone avant
-> l'envoi, saisies refusées corrigibles).
+> Dernière mise à jour : 29 décembre 2026 (pleins oubliés, consommation des charges
+> partielles).
 
 ---
 
@@ -104,7 +104,7 @@ graph LR
 | **Acteur** | Propriétaire ou invité du véhicule |
 | **Préconditions** | Connecté ; au moins un véhicule |
 | **Scénario nominal** | 1. Bouton « + » central (depuis n'importe quel onglet) → la saisie s'ouvre en **écran plein cadre** (en-tête fixe ✕ + titre ; le clavier n'apparaît qu'au premier tap sur un champ) · 2. Véhicule et énergie présélectionnés · 3. Saisir **litres** et **prix total** — le prix au litre s'affiche en ligne calculée, jamais saisi · 4. **Kilométrage** : champ vide, dernier relevé rappelé dessous ; un toucher reprend le compteur du même arrêt (l'autre énergie saisie moins de 2 h avant) ou une estimation « à corriger » (dernier relevé + trajet habituel) · 5. « Plein complet » présélectionné (mémorisé par énergie) · 6. Photo/notes/date/lieu dans les sections repliées ou automatiques · 7. Enregistrer (bouton collant en bas) |
-| **Alternatives** | 3a. Donnée requise manquante → bouton secondaire **« Enregistrer et compléter plus tard »** (brouillon « À compléter ») · 7a. Hors ligne, réseau lent ou refus du serveur → la saisie reste sur le téléphone (UC10) |
+| **Alternatives** | 3a. Donnée requise manquante → bouton secondaire **« Enregistrer et compléter plus tard »** (brouillon « À compléter ») · 6a. Un plein précédent n'a pas été saisi → « J'ai oublié un plein avant » dans « Photo et détails », ou directement depuis l'avertissement de conso trop basse · 7a. Hors ligne, réseau lent ou refus du serveur → la saisie reste sur le téléphone (UC10) |
 | **Postconditions** | Saisie visible par le propriétaire et les invités du véhicule, comptée dans les stats |
 
 ### UC2 — Saisir une recharge électrique
@@ -113,7 +113,7 @@ graph LR
 | **Acteur** | Propriétaire ou invité d'un véhicule électrique ou hybride rechargeable |
 | **Préconditions** | Connecté ; pour le mode domicile : capacité utile de la batterie renseignée sur le véhicule (UC7) |
 | **Scénario nominal** | Segment **« À domicile \| Borne ou station »**, dernière méthode mémorisée par véhicule. **À domicile** (pas de compteur kWh à la maison) : saisir **% batterie avant**, **% après**, **kilométrage** → l'app estime les kWh (capacité × Δ%) et le coût (tarif domicile) : « Environ 38,4 kWh — coût estimé 10,75 € », enregistrés avec le statut **Complet — estimation**. **Borne ou station** : saisir **kWh délivrés**, **prix total**, **kilométrage** — €/kWh calculé, % avant/après facultatifs dans « Photo et détails » |
-| **Alternatives** | Domicile sans capacité renseignée → encart renvoyant vers Réglages · Borne avec prix vide et kWh saisis → chip « Recharge gratuite (0 €) » · % après ≤ % avant, ou hors de 0 à 100 → **bloquant** |
+| **Alternatives** | Domicile sans capacité renseignée → encart renvoyant vers Réglages · Borne avec prix vide et kWh saisis → chip « Recharge gratuite (0 €) » · Charge partielle en borne → les champs % s'affichent sous le choix · Recharge précédente oubliée → comme UC1 · % après ≤ % avant, ou hors de 0 à 100 → **bloquant** |
 | **Postconditions** | kWh (mesurés ou estimés) matérialisés dans `liters`, coût dans `total_price` ; les estimations portent `liters_estimated` (badge « Estimé », exclues de la courbe de prix) |
 
 ### UC3 — Capture rapide
@@ -137,7 +137,7 @@ véhicule (sélecteur global) et par type (Tous / Carburant / Recharges / Dépen
 Une autre dépense (UC12) y figure au jour du paiement, pour le montant payé.
 Chaque ligne : date, véhicule, litres ou kWh, prix, €/L ou €/kWh, kilométrage,
 conso de la période close, lieu, auteur, badges (« ⚡ Recharge »,
-« À compléter », « Estimé », « Partiel·le », « En attente », « Refusée »), vignette photo.
+« À compléter », « Estimé », « Partiel·le », « Plein oublié avant », « En attente », « Refusée »), vignette photo.
 Toucher une ligne ouvre l'éditeur en plein écran (mêmes champs et garde-fous
 que la création) ; glisser à gauche → Supprimer avec « Annuler » (6 s). Supprimer
 fonctionne aussi sans réseau, même pour une saisie déjà synchronisée (UC10). Les saisies
@@ -163,8 +163,17 @@ synchronisée demande d'être en ligne. Un invité ne modifie ou ne supprime que
   coûts réunis divisés par kilomètres réunis.
 - **Règles métier centrales** : la consommation se calcule **entre deux
   pleins/charges complets munis d'un kilométrage**, par énergie ; les volumes
-  partiels intermédiaires sont additionnés dans la période. Les brouillons
-  sont exclus de tout ; les recharges estimées comptent dans la conso et les
+  partiels intermédiaires sont additionnés dans la période.
+  - **Charge partielle** : elle ouvre et clôt une période comme une charge complète
+    si son % après et la capacité de la batterie sont connus. Énergie utilisée =
+    kWh rechargés + capacité × (% après du début − % après de la fin). Une charge
+    complète sans % compte pour 100 %.
+  - **Saisie manquante** : une période n'est pas calculée si elle contient un
+    brouillon, une saisie marquée « oubli avant » (`missed_before`) ou une batterie
+    remontée de plus de 2 points entre deux charges. Le calcul repart de la saisie suivante
+    au niveau connu. Le coût de la voiture, lui, ne peut pas compter un plein jamais saisi.
+
+  Les brouillons sont exclus de tout le reste ; les recharges estimées comptent dans la conso et les
   coûts mais **pas** dans la courbe de prix (ce ne sont pas des prix de marché).
 
 ### UC7 — Gérer les véhicules
@@ -391,6 +400,7 @@ erDiagram
         smallint battery_before_pct "0-100, nullable"
         smallint battery_after_pct "0-100, nullable"
         bool liters_estimated "kWh estimés depuis les %"
+        bool missed_before "une saisie manque avant celle-ci"
         text photo_path "bucket pump-photos"
         text notes
         double lat "nullable"
@@ -449,7 +459,8 @@ entre une recharge et un plein : même arrêt) ; prix unitaire hors
 bornes (0,8–3 €/L, 0,05–1,2 €/kWh) ; kWh > capacité × **1,35** (marge des
 pertes de recharge — une borne facture l'énergie délivrée) ; doublon du même
 véhicule et de la même énergie à < 10 min ; conso à ±40 % de la moyenne (désactivé pour les
-bi-énergie, leurs km étant partagés entre énergies) ; % après ≤ % avant
+bi-énergie, leurs km étant partagés entre énergies ; trop basse, l'avertissement propose
+« Plein oublié ») ; % après ≤ % avant
 (**bloquant**).
 
 **Sécurité** : RLS sur toutes les tables. Véhicules : lecture propriétaire ou

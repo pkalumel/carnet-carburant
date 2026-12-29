@@ -100,7 +100,7 @@ import { flushOutbox } from './sync'
 const plein = (o: Partial<FillupInput> = {}): FillupInput => ({
   vehicle_id: 'V', filled_at: '2026-12-01T10:00:00Z', energy: 'fuel', odometer_km: 1000, liters: 40,
   total_price: 68, is_full: true, is_draft: false, battery_before_pct: null, battery_after_pct: null,
-  liters_estimated: false, notes: null, lat: null, lng: null, place: null, created_by_email: null, ...o,
+  liters_estimated: false, missed_before: false, notes: null, lat: null, lng: null, place: null, created_by_email: null, ...o,
 })
 const photo = () => new Blob(['x'], { type: 'image/webp' })
 const waitingIds = async () => (await listOutbox()).map((i) => i.localId)

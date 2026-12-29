@@ -100,7 +100,7 @@ export default function Home({
   const showFuel = monthFuel > 0 || energies.includes('fuel')
   const showElec = monthElec > 0 || energies.includes('electric')
 
-  const summary = useMemo(() => summarize(fillups), [fillups])
+  const summary = useMemo(() => summarize(fillups, vehicles), [fillups, vehicles])
 
   // Dernier plein + comparaison à MA moyenne 6 mois (même véhicule, même énergie)
   const last = real.find((f) => f.liters != null) ?? null
@@ -204,7 +204,7 @@ export default function Home({
                 <div className="date">
                   {fmtDateTime(f.filled_at)} · {vehicleName(f.vehicle_id)}
                 </div>
-                <div className="sub">Recopie les chiffres de la {f.energy === 'electric' ? 'borne' : 'pompe'}</div>
+                <div className="sub">À recopier pour calculer ta conso</div>
               </div>
               <button className="btn-ghost btn-complete" onClick={() => onOpenDraft(f.id)}>
                 Compléter

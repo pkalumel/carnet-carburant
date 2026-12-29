@@ -1,6 +1,6 @@
 # Product Context
 
-Last updated: 2026-12-28
+Last updated: 2026-12-29
 
 ## Product
 
@@ -55,8 +55,9 @@ Personas documentés dans `docs/SPECIFICATIONS.md` §2 :
   `src/lib/outbox.ts`, `src/lib/sync.ts`.
 - Capture rapide photo → brouillon « À compléter » → complétion depuis
   l'historique — `QuickCapture.tsx`, `History.tsx`.
-- Calcul de consommation entre pleins complets munis d'un kilométrage
-  (partiels absorbés dans la période, brouillons exclus) — `src/lib/stats.ts`.
+- Calcul de consommation entre pleins complets munis d'un kilométrage, ou charges
+  partielles au % connu (partiels absorbés dans la période ; une période où une saisie
+  manque ou attend n'est pas calculée) — `src/lib/stats.ts`.
 - Recharge domicile estimée par % de batterie (kWh = capacité × Δ%, coût au
   tarif maison, marquage `liters_estimated`) — `src/lib/entryModel.ts`.
 - Coût réel d'une voiture : montants payés d'un côté, coût réparti dans le temps de
