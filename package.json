@@ -29,5 +29,10 @@
     "typescript": "~6.0.2",
     "vite": "^8.2.0",
     "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "workbox-build": {
+      "glob": "^15.0.18"
+    }
   }
 }
